@@ -195,3 +195,10 @@ button.tile:hover{border-color:var(--mark)}
 .orow.here{border-color:var(--mark)}
 .orow small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
 .tagc{font-size:12px;font-weight:600;background:var(--mark);color:var(--bg);border-radius:99px;padding:2px 8px;white-space:nowrap}
+/* Ajout rapide d'un joueur */
+.quick .qrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.quick #q-name{flex:1 1 220px;font-size:17px}
+.quick .chips.seg{margin:0}
+.quick .note{margin-top:10px}
+.orgadd{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.orgadd input{flex:1 1 220px}

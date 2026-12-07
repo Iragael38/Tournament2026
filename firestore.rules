@@ -5,17 +5,28 @@ rules_version = '2';
 //
 // - Un tournoi se lit par son identifiant (celui du QR code). Seuls les organisateurs peuvent lister les tournois.
 // - Seuls les organisateurs peuvent publier, modifier ou supprimer un tournoi.
-// - La liste des organisateurs est dans le document config/organisateurs (champ « emails », un tableau).
-//   Pour ajouter quelqu'un, on modifie ce document dans la console : inutile de toucher à ces règles.
+// - Les organisateurs sont dans le document config/organisateurs :
+//     emails = organisateurs (saisie des scores), admins = administrateurs (saisie + gestion de la liste).
+//   Les administrateurs gèrent la liste depuis l'appli (Réglages › Organisateurs) ; on peut aussi la modifier
+//   dans la console. Inutile de toucher à ces règles pour ajouter quelqu'un.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function liste() {
+      return get(/databases/$(database)/documents/config/organisateurs).data;
+    }
+    function connecte() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function moi() {
+      return request.auth.token.email.lower();
+    }
+    function estAdmin() {
+      return connecte() && moi() in liste().get('admins', []);
+    }
     function estOrganisateur() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email.lower()
-             in get(/databases/$(database)/documents/config/organisateurs).data.emails;
+      return connecte() && (moi() in liste().get('emails', []) || moi() in liste().get('admins', []));
     }
 
     match /tournois/{id} {
@@ -30,7 +41,20 @@ service cloud.firestore {
       allow delete: if estOrganisateur();
     }
 
-    // La liste des organisateurs ne se modifie que depuis la console.
+    // Liste des organisateurs : lisible par les organisateurs, modifiable par les administrateurs.
+    // Garde-fous : il reste toujours au moins un administrateur, et on ne peut pas se retirer soi-même.
+    match /config/organisateurs {
+      allow get: if estOrganisateur();
+      allow update: if estAdmin()
+        && request.resource.data.keys().hasOnly(['emails', 'admins'])
+        && request.resource.data.emails is list
+        && request.resource.data.admins is list
+        && request.resource.data.emails.size() <= 200
+        && request.resource.data.admins.size() >= 1
+        && request.resource.data.admins.size() <= 20
+        && moi() in request.resource.data.admins;
+      allow list, create, delete: if false;
+    }
     match /config/{docId} {
       allow read, write: if false;
     }

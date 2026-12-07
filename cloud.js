@@ -92,6 +92,18 @@ export async function list() {
   return snap.docs.map(s => summary(s.id, s.data()));
 }
 
+// Liste des organisateurs (config/organisateurs) : emails = peuvent saisir, admins = peuvent aussi gérer la liste.
+// Lisible par les organisateurs, modifiable par les admins seulement (voir firestore.rules).
+export async function getOrganizers() {
+  const snap = await getDoc(doc(db, 'config', 'organisateurs'));
+  const v = snap.exists() ? snap.data() : {};
+  return { emails: Array.isArray(v.emails) ? v.emails : [], admins: Array.isArray(v.admins) ? v.admins : [] };
+}
+export async function saveOrganizers(o) {
+  const clean = a => [...new Set(a.map(x => String(x).trim().toLowerCase()).filter(Boolean))];
+  await setDoc(doc(db, 'config', 'organisateurs'), { emails: clean(o.emails), admins: clean(o.admins) });
+}
+
 // Un tournoi en ligne complet.
 export async function fetchOne(id) {
   const snap = await getDoc(doc(db, 'tournois', id));
