@@ -255,15 +255,18 @@ const fmtDur=ms=>{const mn=Math.round(ms/60000);return mn<60?`${mn} min`:`${Math
 const sign=x=>(x>0?'+':x<0?'−':'')+Math.abs(x);
 const team=(ids,st)=>ids.map(i=>nm(i)).join('<br>');
 // Menu déroulant pour remplacer un joueur d'un terrain proposé par un joueur existant.
+// Tri alphabétique des noms (accents et majuscules ignorés)
+const byName=(x,y)=>x.localeCompare(y,'fr',{sensitivity:'base'});
+const anyMixte=()=>{for(let c=1;c<=S.courts;c++)if(modeOf(c)==='mixte')return true;return false};
 function picker(m,slot,q,st){
   const cur=slot<2?m.a[slot]:m.b[slot-2],mates=[...m.a,...m.b].filter(i=>i!==cur);
   const others=props().filter(o=>o.id!==m.id);
   const opt=(id,label)=>`<option value="${id}">${label}</option>`;
   return `<select class="psel" data-mid="${m.id}" data-slot="${slot}" aria-label="Joueur ${slot%2+1} de l'équipe ${slot<2?1:2}, terrain ${m.c}">
     <option value="${cur}" selected>${nm(cur)}</option>
-    <optgroup label="Échanger sur ce terrain">${mates.map(i=>opt(i,nm(i))).join('')}</optgroup>
-    ${q.length?`<optgroup label="En attente (matchs joués)">${q.map(p=>opt(p.id,`${esc(p.name)} (${st[p.id].j})`)).join('')}</optgroup>`:''}
-    ${others.length?`<optgroup label="Autres terrains à valider">${others.map(o=>[...o.a,...o.b].map(i=>opt(i,`${nm(i)} · T${o.c}`)).join('')).join('')}</optgroup>`:''}
+    <optgroup label="Échanger sur ce terrain">${mates.map(i=>({i,n:P(i)?.name||''})).sort((x,y)=>byName(x.n,y.n)).map(x=>opt(x.i,esc(x.n))).join('')}</optgroup>
+    ${q.length?`<optgroup label="En attente (matchs joués)">${[...q].sort((x,y)=>byName(x.name,y.name)).map(p=>opt(p.id,`${esc(p.name)} (${st[p.id].j})${p.g?'':' · genre ?'}`)).join('')}</optgroup>`:''}
+    ${others.length?`<optgroup label="Autres terrains à valider">${others.flatMap(o=>[...o.a,...o.b].map(i=>({i,c:o.c,n:P(i)?.name||''}))).sort((x,y)=>byName(x.n,y.n)).map(x=>opt(x.i,`${esc(x.n)} · T${x.c}`)).join('')}</optgroup>`:''}
   </select>`;
 }
 
@@ -420,12 +423,14 @@ function vQuick(where){
       <div class="chips seg" role="group" aria-label="Genre">${['F','H'].map(v=>`<button class="chip${quick.g===v?' on':''}" data-act="qg" data-v="${v}" aria-pressed="${quick.g===v}">${v==='F'?'Femme':'Homme'}</button>`).join('')}</div>
       <select id="q-lv" aria-label="Niveau (facultatif)"><option value="0">Niveau ?</option><option value="1">1 · débutant</option><option value="2">2 · moyen</option><option value="3">3 · confirmé</option></select>
       <button class="pri" data-act="add1">Ajouter</button></div>
-    ${addMsg?`<p class="note ok" role="status">${esc(addMsg)}</p>`:''}
+    ${addMsg?`<p class="${/^(Choisissez|Saisissez)/.test(addMsg)?'conflict':'note ok'}" role="status">${esc(addMsg)}</p>`:''}
+    ${anyMixte()?'<p class="mut note">Des terrains sont en mixte : indiquez Femme ou Homme.</p>':''}
     ${started?'<p class="mut note">Un joueur ajouté en cours de tournoi entre dans la file au niveau de ceux qui ont le moins joué : il ne rattrape pas tous les matchs d\'un coup. Son classement au pourcentage de victoires reste juste.</p>':''}</div>`;
 }
 function vPlayers(st){
   const busy=busySet(),on=S.players.filter(p=>p.on).length;
-  const rows=S.players.map(p=>`<div class="prow${p.on?'':' off'}"><div class="n"><input class="pname" data-id="${p.id}" value="${esc(p.name)}" aria-label="Nom du joueur"><small>${st[p.id].j} match${st[p.id].j>1?'s':''}${busy.has(p.id)?' · sur le terrain':''}</small></div>
+  const mx=anyMixte(),noG=S.players.filter(p=>p.on&&!p.g).length;
+  const rows=[...S.players].sort((x,y)=>byName(x.name,y.name)).map(p=>`<div class="prow${p.on?'':' off'}"><div class="n"><input class="pname" data-id="${p.id}" value="${esc(p.name)}" aria-label="Nom du joueur"><small>${st[p.id].j} match${st[p.id].j>1?'s':''}${busy.has(p.id)?' · sur le terrain':''}${mx&&!p.g&&p.on?' · <span class="gmiss">genre manquant : exclu des terrains mixtes</span>':''}</small></div>
     <select data-act="g" data-id="${p.id}" aria-label="Genre de ${esc(p.name)}"><option value="" ${p.g?'':'selected'}>Genre ?</option><option value="F" ${p.g==='F'?'selected':''}>Femme</option><option value="H" ${p.g==='H'?'selected':''}>Homme</option></select>
     <select data-act="lv" data-id="${p.id}" aria-label="Niveau de ${esc(p.name)}">${['Niveau ?','1 · débutant','2 · moyen','3 · confirmé'].map((t,i)=>`<option value="${i}" ${(p.lv||0)===i?'selected':''}>${t}</option>`).join('')}</select>
     <button data-act="tog" data-id="${p.id}">${p.on?'Présent':'Absent'}</button>
@@ -434,7 +439,7 @@ function vPlayers(st){
     <p class="mut" style="margin-top:-6px">Collez la liste des inscrits, <b>un joueur par ligne</b>. Après le nom, vous pouvez ajouter le genre (F ou H) et le niveau (1, 2, 3), séparés par une virgule ou un point-virgule. Vous pouvez aussi copier directement les colonnes d'un tableur (Nom, Genre, Niveau). Les noms déjà inscrits sont ignorés.</p>
     <textarea id="newp" placeholder="Camille, F&#10;Léo ; H ; 3&#10;Sarah (F)&#10;Hugo"></textarea>
     <div class="bar" style="margin:10px 0 0"><button class="pri" data-act="add">Ajouter la liste</button>${S.players.length?'':'<button data-act="demo">36 joueurs fictifs</button>'}</div></div></div>
-    <div><h2>${S.players.length} joueurs · ${on} présents</h2><p class="mut" style="margin-top:-6px">Touchez un nom pour le corriger. « Absent » retire un joueur des prochains tirages sans effacer ses résultats (blessure, départ). Le niveau est facultatif : s'il est renseigné, les paires sont équilibrées. Le genre sert aux podiums femmes et hommes.</p><div class="plist">${rows||'<p class="mut">Aucun joueur.</p>'}</div></div></div>`;
+    <div><h2>${S.players.length} joueurs · ${on} présents</h2>${mx&&noG?`<p class="conflict" role="alert">${noG} joueur${noG>1?'s':''} sans genre : ${noG>1?'ils ne sont':'il n\'est'} jamais tiré${noG>1?'s':''} au sort sur les terrains mixtes. Choisissez Femme ou Homme ci-dessous.</p>`:''}<p class="mut" style="margin-top:-6px">Touchez un nom pour le corriger. « Absent » retire un joueur des prochains tirages sans effacer ses résultats (blessure, départ). Le niveau est facultatif : s'il est renseigné, les paires sont équilibrées. Le genre sert aux podiums femmes et hommes.</p><div class="plist">${rows||'<p class="mut">Aucun joueur.</p>'}</div></div></div>`;
 }
 function vMatches(){
   let ms=[...S.matches].reverse();
@@ -618,6 +623,7 @@ document.addEventListener('click',e=>{
       const nm1=($('#q-name')||{}).value||'',r=parseLine(nm1);
       if(!r.name.trim()){addMsg='Saisissez un nom.';render();$('#q-name')?.focus();break}
       r.g=quick.g||r.g;r.lv=+(($('#q-lv')||{}).value||0)||r.lv;
+      if(!r.g&&anyMixte()){addMsg='Choisissez Femme ou Homme : des terrains sont en mixte, et un joueur sans genre ne peut pas y être tiré au sort.';render();const i=$('#q-name');if(i){i.value=nm1;i.focus()}break}
       const res=addNames([nm1],r);addMsg=addSummary(res);
       if(res.n){quick={open:quick.open,g:''};if(S.auto)fill()}
       commit();setTimeout(()=>$('#q-name')?.focus(),0);break;}
