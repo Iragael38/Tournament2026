@@ -9,7 +9,7 @@ Pensée pour une table de marque en bord de terrain : un téléphone ou un ordin
 ## Ce que fait l'appli
 
 - **Terrains, en trois étapes** :
-  1. *Remplir* : l'appli propose les équipes sur les terrains libres (un terrain ou les 6 d'un coup).
+  1. *Remplir* : l'appli propose les équipes sur les terrains libres (un terrain ou les 6 d'un coup). Tant que les équipes ne sont pas validées, le même bouton devient *Nouveau tirage* : il refait les équipes proposées avec des paires différentes (les matchs déjà lancés ne bougent pas ; confirmation si vous avez fait des remplacements à la main).
   2. *Valider les équipes* : on ajuste si besoin, puis on valide terrain par terrain ou tous d'un coup. Le chrono démarre.
   3. *Valider les scores* : on saisit les scores au fil des fins de match, puis un seul bouton valide tous les scores saisis. Les terrains sans score sont laissés en cours.
 - **Type de match** : *mélange libre* (sans critère) ou *mixte* (chaque équipe = une femme et un homme). Un bouton l'applique à tous les terrains, et un bouton en haut de chaque terrain le change pour ce terrain seulement. Le mixte utilise le genre renseigné dans l'onglet Joueurs.
