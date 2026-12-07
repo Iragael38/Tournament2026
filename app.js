@@ -168,6 +168,7 @@ const isMixed=m=>[m.a,m.b].every(t=>t.map(i=>P(i)?.g).sort().join('')==='FH');
 // On essaie plusieurs groupes parmi les premiers de la file d'attente et on garde le moins « coûteux » :
 // faire passer quelqu'un avant son tour, rejouer avec le même partenaire ou contre les mêmes adversaires,
 // et un écart de niveau entre les équipes coûtent des points.
+let avoid=null; // pendant un nouveau tirage : paires et groupes de l'ancienne proposition
 function pick(mode){
   const st=stats(),q=queue(st);
   if(q.length<4)return null;
@@ -187,7 +188,14 @@ function pick(mode){
     const base=g.reduce((s,p)=>s+rank.get(p.id)*3+(st[p.id].jq-minJ)*15,0);
     for(const [x,y] of splits){
       const A=[g[x[0]],g[x[1]]],B=[g[y[0]],g[y[1]]];
-      let cost=base+Math.random()*0.5;
+      let cost=base+Math.random()*(avoid?6:0.5);
+      // Nouveau tirage : on évite de reproposer les mêmes paires et les mêmes groupes de 4
+      if(avoid){
+        const pk=(x,y)=>x<y?x+'-'+y:y+'-'+x;
+        if(avoid.pairs.has(pk(A[0].id,A[1].id)))cost+=10;
+        if(avoid.pairs.has(pk(B[0].id,B[1].id)))cost+=10;
+        if(avoid.groups.has(g.map(p=>p.id).sort((x,y)=>x-y).join('-')))cost+=20;
+      }
       cost+=(st[A[0].id].part[A[1].id]||0)*12+(st[B[0].id].part[B[1].id]||0)*12;
       A.forEach(p=>B.forEach(o=>cost+=(st[p.id].opp[o.id]||0)*3));
       cost+=Math.abs(lv(A[0])+lv(A[1])-lv(B[0])-lv(B[1]))*4;
@@ -216,8 +224,17 @@ function setMode(c,mode){
 function setSlot(m,slot,id){
   const get=(x,k)=>k<2?x.a[k]:x.b[k-2], put=(x,k,v)=>{if(k<2)x.a[k]=v;else x.b[k-2]=v};
   const old=get(m,slot);if(old===id)return;
-  for(const o of props()){for(let k=0;k<4;k++){if(get(o,k)===id){put(o,k,old);put(m,slot,id);return}}}
+  m.edited=true;
+  for(const o of props()){for(let k=0;k<4;k++){if(get(o,k)===id){put(o,k,old);o.edited=true;put(m,slot,id);return}}}
   put(m,slot,id);
+}
+// Nouveau tirage : retire les équipes proposées (pas encore validées) et remplit à nouveau tous les terrains libres,
+// en évitant de reformer les mêmes paires. Les matchs déjà lancés ne bougent pas.
+function redraw(){
+  const old=props(),pk=(x,y)=>x<y?x+'-'+y:y+'-'+x;
+  avoid={pairs:new Set(old.flatMap(m=>[pk(m.a[0],m.a[1]),pk(m.b[0],m.b[1])])),groups:new Set(old.map(m=>[...m.a,...m.b].sort((x,y)=>x-y).join('-')))};
+  S.matches=S.matches.filter(m=>m.st!=='prop');old.forEach(m=>delete notes[m.id]);
+  try{return {n:fill(),re:old.length}}finally{avoid=null}
 }
 function startMatch(m){m.st='live';m.start=Date.now()}
 // Vérifie un score saisi. Renvoie un message d'erreur, ou '' si le score est valable.
@@ -293,7 +310,7 @@ function vCourts(st){
     <button class="chip${all==='mixte'?' on':''}" data-act="modeall" data-v="mixte" aria-pressed="${all==='mixte'}">Mixte</button></div>
     <span class="mut">${all?'':'Types différents selon les terrains. '}Le bouton en haut de chaque terrain le change pour ce terrain seulement.</span></div>`;
   const actions=`<div class="actions">
-    <button data-act="fill" ${q.length<4||!nf?'disabled':''}><b>1</b> Remplir les terrains${nf?` (${nf})`:''}</button>
+    <button data-act="fill" ${(q.length<4||!nf)&&!np?'disabled':''}><b>1</b> ${np?'Nouveau tirage':'Remplir les terrains'}${nf+np?` (${nf+np})`:''}</button>
     <button data-act="teamsall" ${np?'':'disabled'}><b>2</b> Valider les équipes${np?` (${np})`:''}</button>
     <button class="pri" data-act="okall" ${nl?'':'disabled'}><b>3</b> Valider les scores saisis</button>
     ${bulk?`<p class="bulk" role="status">${esc(bulk)}</p>`:''}</div>`;
@@ -511,8 +528,8 @@ const armed=new Map();
 function twoStep(btn,label,fn){
   const k=btn.dataset.act+(btn.dataset.id||'');
   if(armed.get(k)){armed.delete(k);fn();return}
-  const old=btn.textContent;btn.textContent=label;armed.set(k,1);
-  setTimeout(()=>{if(armed.get(k)){armed.delete(k);btn.textContent=old}},3500);
+  const old=btn.innerHTML;btn.textContent=label;armed.set(k,1);
+  setTimeout(()=>{if(armed.get(k)){armed.delete(k);btn.innerHTML=old}},3500);
 }
 const DEMO_F=new Set('Camille Sarah Inès Manon Chloé Léa Emma Lina Jade Zoé Alice Clara Eva Julie Anna Lou Rose Margaux'.split(' '));
 const DEMO='Camille Léo Sarah Hugo Inès Lucas Manon Nathan Chloé Théo Léa Louis Emma Jules Lina Adam Jade Tom Zoé Noah Alice Paul Clara Arthur Eva Maël Julie Victor Anna Sacha Lou Gabriel Rose Ethan Margaux Raphaël'.split(' ');
@@ -563,7 +580,12 @@ document.addEventListener('click',e=>{
     case 'launch':bulk='';launch(+b.dataset.c);commit();break;
     case 'cmode':{const c=+b.dataset.c,nx=modeOf(c)==='mixte'?'libre':'mixte';bulk='';if(setMode(c,nx))launch(c);commit();break;}
     case 'modeall':{const v=b.dataset.v,re=[];for(let c=1;c<=S.courts;c++)if(setMode(c,v))re.push(c);re.forEach(launch);bulk=`Tous les terrains passent en ${v==='mixte'?'mixte':'mélange libre'}${re.length?` ; ${re.length} terrain${re.length>1?'s':''} reproposé${re.length>1?'s':''}`:''}.`;commit();break;}
-    case 'fill':{const n=fill();bulk=n?`${n} terrain${n>1?'s':''} rempli${n>1?'s':''} : vérifiez les équipes puis validez-les.`:'';commit();break;}
+    case 'fill':{
+      const go=()=>{const r=redraw();
+        bulk=r.re?`Nouveau tirage sur ${r.n} terrain${r.n>1?'s':''} : vérifiez les équipes puis validez-les.`:r.n?`${r.n} terrain${r.n>1?'s':''} rempli${r.n>1?'s':''} : vérifiez les équipes puis validez-les.`:'';commit()};
+      // Des remplacements faits à la main seraient perdus : on demande confirmation.
+      if(props().some(m=>m.edited))twoStep(b,'Vos modifications seront perdues : confirmer ?',go);else go();
+      break;}
     case 'teams':startMatch(m);delete notes[id];bulk='';commit();break;
     case 'teamsall':{const ps=props();ps.forEach(startMatch);bulk=`${ps.length} terrain${ps.length>1?'s':''} lancé${ps.length>1?'s':''}.`;commit();break;}
     case 'unlock':{const has=$('#sa-'+id)?.value||$('#sb-'+id)?.value;if(has){notes[id]='Effacez le score avant de modifier les équipes.';render();return}m.st='prop';delete m.start;commit();break;}
