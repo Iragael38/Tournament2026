@@ -12,13 +12,27 @@ const KEY='badmelee-v1';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fresh=()=>({name:'Tournoi de décembre',courts:6,target:21,auto:true,players:[],matches:[],seq:1});
-const load=()=>{try{const t=localStorage.getItem(KEY);return t?JSON.parse(t):null}catch(e){return null}};
+// Identifiants : joueurs et matchs partagent le compteur S.seq. Après un chargement (local, en ligne,
+// restauration), on recalcule le compteur et on répare d'éventuels doublons laissés par une ancienne version
+// (la version en ligne ne contenait pas le compteur, d'où des joueurs ajoutés avec l'identifiant d'un autre).
+function fixIds(o){
+  if(!o||!Array.isArray(o.players)||!Array.isArray(o.matches))return o;
+  let max=0;o.players.forEach(p=>max=Math.max(max,+p.id||0));o.matches.forEach(m=>max=Math.max(max,+m.id||0));
+  let next=Math.max(+o.seq||0,max+1),fixed=0;
+  const seenP=new Set();o.players.forEach(p=>{if(seenP.has(p.id)){p.id=next++;p.j0=p.j0||0;fixed++}seenP.add(p.id)});
+  const seenM=new Set();o.matches.forEach(m=>{if(seenM.has(m.id)){m.id=next++;fixed++}seenM.add(m.id)});
+  o.seq=next;if(fixed)o.repaired=(o.repaired||0)+fixed;
+  return o;
+}
+const load=()=>{try{const t=localStorage.getItem(KEY);return t?fixIds(JSON.parse(t)):null}catch(e){return null}};
 // Mode spectateur : lien ?voir=<identifiant>. Lecture seule, rien n'est enregistré sur l'appareil.
 const VIEW_ID=(new URLSearchParams(location.search).get('voir')||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40);
 const RO=!!VIEW_ID;
 const saveLocal=()=>{if(RO)return;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const save=()=>{saveLocal();cloudQueue()};
 let S=RO?Object.assign(fresh(),{name:'Chargement…'}):(load()||fresh()), tab='courts', editing=null, notes={}, bulk='';
+const repairMsg=n=>`Réparation automatique : ${n} identifiant${n>1?'s':''} en double corrigé${n>1?'s':''} (joueurs ajoutés après un chargement depuis la version en ligne). Vérifiez ces joueurs dans l'onglet Joueurs.`;
+if(S.repaired){bulk=repairMsg(S.repaired);delete S.repaired;saveLocal()}
 
 // ——— Résultats en ligne (Firebase) ———
 // Le module cloud.js n'est chargé qu'à la demande.
@@ -63,11 +77,13 @@ async function refreshList(auto){
 function loadOnline(sum,auto){
   if(!sum||!sum.data)return;
   const lv={};if(S.cloud&&S.cloud.id===sum.id)S.players.forEach(p=>{if(p.lv)lv[p.id]=p.lv});
-  S=Object.assign(fresh(),sum.data,{cloud:{id:sum.id,on:true,ver:sum.version}});
+  S=fixIds(Object.assign(fresh(),JSON.parse(JSON.stringify(sum.data)),{cloud:{id:sum.id,on:true,ver:sum.version}}));
   S.players.forEach(p=>{if(lv[p.id])p.lv=lv[p.id]});
-  S.cloud.h=pubHash();
+  const rep=S.repaired;delete S.repaired;
+  S.cloud.h=rep?'':pubHash(); // version réparée : elle sera renvoyée en ligne
   conflict=null;clearTimeout(pubTimer);saveLocal();cs={st:'ok',at:Date.now(),err:''};
-  cloudNote=`${auto?'Cet appareil était vide : ':''}tournoi « ${sum.nom} » chargé depuis la version en ligne (${sum.joueurs} joueurs, ${sum.matchs} matchs terminés).`;
+  cloudNote=`${auto?'Cet appareil était vide : ':''}tournoi « ${sum.nom} » chargé depuis la version en ligne (${sum.joueurs} joueurs, ${sum.matchs} matchs terminés).`+(rep?' '+repairMsg(rep):'');
+  if(rep)cloudQueue();
   render();
 }
 const errMsg=e=>{const c=(e&&e.code)||'';
@@ -77,7 +93,7 @@ const errMsg=e=>{const c=(e&&e.code)||'';
   if(c.includes('unavailable')||c.includes('network'))return 'Réseau indisponible : nouvel essai automatique.';
   return 'Erreur : '+((e&&e.message)||e);};
 // Version publique du tournoi : pas de niveau des joueurs, pas de sauvegarde interne.
-const pubData=()=>({name:S.name,courts:S.courts,target:S.target,cmode:S.cmode||{},players:S.players.map(p=>({id:p.id,name:p.name,g:p.g||'',on:p.on,t:p.t})),matches:S.matches});
+const pubData=()=>({name:S.name,courts:S.courts,target:S.target,cmode:S.cmode||{},seq:S.seq,players:S.players.map(p=>({id:p.id,name:p.name,g:p.g||'',on:p.on,t:p.t})),matches:S.matches});
 // Empreinte de la version publique : on n'envoie que si le tournoi a changé depuis le dernier envoi ou chargement.
 const pubHash=()=>{const t=JSON.stringify(pubData());let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return h.toString(36)+t.length};
 const viewUrl=()=>location.origin+location.pathname+'?voir='+(S.cloud&&S.cloud.id);
@@ -341,12 +357,36 @@ function ranking(st){
     return (b.v/(b.j||1)-a.v/(a.j||1))||((b.pf-b.pa)/(b.j||1)-(a.pf-a.pa)/(a.j||1))||(b.v-a.v)||x.p.name.localeCompare(y.p.name);
   });
 }
+// Tri du tableau de classement : colonne choisie et sens. Par défaut, le classement officiel.
+let rkSort={k:'rk',dir:1};
+const RK_COLS=[
+  {k:'rk',l:'#',v:(x)=>x.rank},
+  {k:'name',l:'Joueur',v:(x)=>x.p.name,txt:true},
+  {k:'j',l:'J',v:(x)=>x.s.j,t:'Matchs joués'},
+  {k:'v',l:'V',v:(x)=>x.s.v,t:'Victoires'},
+  {k:'pct',l:'% V',v:(x)=>x.s.j?x.s.v/x.s.j:-1,t:'Pourcentage de victoires'},
+  {k:'ecart',l:'Écart',v:(x)=>x.s.pf-x.s.pa,t:'Écart de points cumulé'},
+  {k:'epm',l:'Écart/m',v:(x)=>x.s.j?(x.s.pf-x.s.pa)/x.s.j:-1e9,t:'Écart de points moyen par match',full:true},
+  {k:'temps',l:'Temps joué',v:(x)=>x.s.dur,full:true},
+  {k:'duree',l:'Durée moy.',v:(x)=>x.s.nd?x.s.dur/x.s.nd:-1,full:true}
+];
 function vRank(st,limit,compact){
-  const r=ranking(st).slice(0,limit||999);
-  if(!r.length)return '<p class="mut">Pas encore de joueurs.</p>';
-  const rows=r.map(({p,s},i)=>{const d=s.pf-s.pa;return `<tr class="${i<3&&s.j?'top':''}"><td class="rk">${s.j?i+1:'–'}</td><td>${esc(p.name)}${p.on?'':' <span class="mut">(parti)</span>'}</td><td>${s.j}</td><td>${s.v}</td><td>${s.j?Math.round(100*s.v/s.j)+'%':'–'}</td><td>${sign(d)}</td>${compact?'':`<td>${s.j?(d/s.j>0?'+':'')+(d/s.j).toFixed(1):'–'}</td><td>${s.nd?fmtDur(s.dur):'–'}</td><td>${s.nd?fmtDur(s.dur/s.nd):'–'}</td>`}</tr>`}).join('');
-  return `<div class="scroll"><table><thead><tr><th>#</th><th>Joueur</th><th>J</th><th>V</th><th>% V</th><th>Écart</th>${compact?'':'<th>Écart/m</th><th>Temps joué</th><th>Durée moy.</th>'}</tr></thead><tbody>${rows}</tbody></table></div>
-  ${compact?'':`<p class="mut" style="font-size:14px">Classement au pourcentage de victoires (juste même si tout le monde n'a pas joué autant), puis à l'écart de points moyen par match. La durée d'un match court de la validation des équipes à la validation du score.</p>`}`;
+  const base=ranking(st);
+  if(!base.length)return '<p class="mut">Pas encore de joueurs.</p>';
+  let r=base.map((x,i)=>Object.assign({},x,{rank:x.s.j?i+1:9999}));
+  const col=RK_COLS.find(c=>c.k===rkSort.k)||RK_COLS[0];
+  if(!compact&&col.k!=='rk'){
+    // Les nombres se trient du plus grand au plus petit au premier clic, les noms de A à Z.
+    const sgn=(col.txt?1:-1)*rkSort.dir;
+    r.sort((a,b)=>{const va=col.v(a),vb=col.v(b);const c=col.txt?byName(va,vb):va-vb;return c*sgn||a.rank-b.rank});
+  }else if(!compact&&rkSort.dir<0)r.reverse();
+  r=r.slice(0,limit||999);
+  const cols=RK_COLS.filter(c=>!compact||!c.full);
+  const th=cols.map(c=>{const on=!compact&&rkSort.k===c.k,ar=on?(rkSort.dir>0?(c.txt||c.k==='rk'?'▲':'▼'):(c.txt||c.k==='rk'?'▼':'▲')):'';
+    return compact?`<th>${c.l}</th>`:`<th aria-sort="${on?(((c.txt||c.k==='rk')?rkSort.dir>0:rkSort.dir<0)?'ascending':'descending'):'none'}"><button class="thb${on?' on':''}" data-act="rksort" data-v="${c.k}"${c.t?` title="${c.t}"`:''}>${c.l}<span aria-hidden="true">${ar}</span></button></th>`}).join('');
+  const rows=r.map(({p,s,rank})=>{const d=s.pf-s.pa;return `<tr class="${rank<=3?'top':''}"><td class="rk">${s.j?rank:'–'}</td><td>${esc(p.name)}${p.on?'':' <span class="mut">(parti)</span>'}</td><td>${s.j}</td><td>${s.v}</td><td>${s.j?Math.round(100*s.v/s.j)+'%':'–'}</td><td>${sign(d)}</td>${compact?'':`<td>${s.j?(d/s.j>0?'+':'')+(d/s.j).toFixed(1):'–'}</td><td>${s.nd?fmtDur(s.dur):'–'}</td><td>${s.nd?fmtDur(s.dur/s.nd):'–'}</td>`}</tr>`}).join('');
+  return `<div class="scroll"><table class="rank"><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>
+  ${compact?'':`<p class="mut" style="font-size:14px">Touchez un intitulé de colonne pour trier ; touchez-le à nouveau pour inverser. La colonne # garde le rang officiel : pourcentage de victoires (juste même si tout le monde n'a pas joué autant), puis écart de points moyen par match. La durée d'un match court de la validation des équipes à la validation du score.</p>`}`;
 }
 // ——— Statistiques et graphiques de l'onglet Statistiques ———
 const median=a=>{if(!a.length)return 0;const b=[...a].sort((x,y)=>x-y),k=b.length>>1;return b.length%2?b[k]:(b[k-1]+b[k])/2};
@@ -524,7 +564,7 @@ function render(){
   if(RO&&(tab==='players'||tab==='settings'))tab='courts';
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   const M=$('#main');
-  if(document.body.classList.contains('tv'))M.innerHTML=`${grid(st,true)}<div><div class="tvhead"><img src="logo.svg" alt="Logo Badadonf"><b>Badadonf<br>${esc(S.name)}</b></div><h2>Classement</h2>${vRank(st,15,true)}</div>`;
+  if(document.body.classList.contains('tv'))M.innerHTML=`${grid(st,true)}<div><div class="tvhead"><img src="logo.svg" alt="Logo Badadonf"><b>BADADONF - Saint Marcellin<br>${esc(S.name)}</b></div><h2>Classement</h2>${vRank(st,15,true)}</div>`;
   else if(RO&&tab!=='courts'&&roState!=='ok')M.innerHTML=roBar();
   else M.innerHTML=tab==='courts'?vCourts(st):tab==='players'?vPlayers(st):tab==='rank'?`<h2>Classement individuel</h2>${vRank(st)}`:tab==='stats'?(vStats(st)||'<div class="empty"><h2>Pas encore de statistiques</h2><p class="mut">Elles apparaîtront dès le premier score validé.</p></div>'):tab==='matches'?vMatches():vSettings();
   for(const id in keep){const i=document.getElementById(id);if(i)i.value=keep[id]}
@@ -636,7 +676,7 @@ document.addEventListener('click',e=>{
     case 'esave':{const sa=parseInt($('#ea').value,10),sb=parseInt($('#eb').value,10);if(isNaN(sa)||isNaN(sb)||sa===sb)return;Object.assign(m,{sa,sb});editing=null;commit();break;}
     case 'edel':twoStep(b,'Confirmer ?',()=>{S.matches=S.matches.filter(x=>x.id!==id);editing=null;commit()});break;
     case 'copy':{const v=$('#dump').value;navigator.clipboard?.writeText(v).then(()=>$('#copied').textContent='Copiée.',()=>{$('#dump').select();$('#copied').textContent='Sélectionnée : copiez-la à la main.'});break;}
-    case 'import':{try{const o=JSON.parse($('#imp').value);if(!Array.isArray(o.players)||!Array.isArray(o.matches))throw 0;S=Object.assign(fresh(),o);commit();$('#impmsg').textContent='Sauvegarde restaurée.'}catch(err){$('#impmsg').textContent='Sauvegarde illisible.'}break;}
+    case 'import':{try{const o=JSON.parse($('#imp').value);if(!Array.isArray(o.players)||!Array.isArray(o.matches))throw 0;S=fixIds(Object.assign(fresh(),o));commit();$('#impmsg').textContent='Sauvegarde restaurée.'}catch(err){$('#impmsg').textContent='Sauvegarde illisible.'}break;}
     case 'sim':props().forEach(startMatch);live().forEach(x=>{x.start=Math.min(x.start,Date.now()-(8+Math.random()*12)*60000);const w=S.target,l=Math.floor(Math.random()*(w-3));if(Math.random()<.5)Object.assign(x,{sa:w,sb:l});else Object.assign(x,{sa:l,sb:w});Object.assign(x,{st:'done',end:Date.now()})});if(S.auto)fill();commit();break;
     case 'qr':{
       const pub=S.cloud&&S.cloud.on&&!RO,url=RO?location.href.split('#')[0]:pub?viewUrl():location.origin+location.pathname,box=$('#qrbox');
@@ -670,7 +710,7 @@ document.addEventListener('click',e=>{
     case 'clouddel':twoStep(b,'Confirmer la suppression ?',()=>{const id=S.cloud&&S.cloud.id;clearTimeout(pubTimer);
       cloudLib().then(m=>m.remove(id)).then(()=>{S.cloud=null;conflict=null;cs={st:'',at:0,err:''};cloudNote='Résultats en ligne supprimés. Le tournoi reste sur cet appareil.';save();refreshList(false);render()}).catch(err=>{const el=document.getElementById('cloudmsg');if(el)el.textContent=errMsg(err)})});break;
     case 'takeover':twoStep(b,'Confirmer : remplacer le tournoi de cet appareil ?',()=>{
-      if(!roData)return;const o=Object.assign(fresh(),roData,{cloud:{id:VIEW_ID,on:true,ver:roVer}});
+      if(!roData)return;const o=fixIds(Object.assign(fresh(),JSON.parse(JSON.stringify(roData)),{cloud:{id:VIEW_ID,on:true,ver:roVer}}));
       {const keep=S;S=o;o.cloud.h=pubHash();S=keep}
       try{localStorage.setItem(KEY,JSON.stringify(o))}catch(err){}
       location.replace(location.pathname)});break;
@@ -678,6 +718,7 @@ document.addEventListener('click',e=>{
       const el=document.getElementById('match-'+id);if(el){const still=matchMedia('(prefers-reduced-motion: reduce)').matches;el.scrollIntoView({block:'center',behavior:still?'auto':'smooth'})}break;}
     case 'gotight':tab='matches';mFilter='serres';matchFocus=null;editing=null;render();window.scrollTo(0,0);break;
     case 'mfilter':mFilter='';render();break;
+    case 'rksort':{const k=b.dataset.v;rkSort=rkSort.k===k?{k,dir:-rkSort.dir}:{k,dir:1};render();break;}
     case 'podm':podM=b.dataset.v;render();break;
     case 'barm':barM=b.dataset.v;render();break;
     case 'barg':barG=b.dataset.v;render();break;
@@ -712,7 +753,7 @@ document.addEventListener('toggle',e=>{if(e.target.classList&&e.target.classList
 if(RO){
   document.body.classList.add('ro');
   cloudLib().then(m=>m.watch(VIEW_ID,(data,at,ver)=>{
-    if(!data){roState='gone';roData=null}else{roData=data;roVer=ver||0;S=Object.assign(fresh(),data,{auto:false});roState='ok';roAt=at}
+    if(!data){roState='gone';roData=null}else{roData=data;roVer=ver||0;S=fixIds(Object.assign(fresh(),data,{auto:false}));roState='ok';roAt=at}
     render();
   },e=>{roState='error';roErr=errMsg(e);render()})).catch(e=>{roState='error';roErr=errMsg(e);render()});
 }else if(S.cloud&&S.cloud.on){cloudLib().catch(e=>setCS('error',e))}

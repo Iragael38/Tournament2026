@@ -1,6 +1,6 @@
 <img src="logo.svg" alt="Logo Badadonf" width="120">
 
-# Badadonf — tournoi de badminton à la mêlée
+# BADADONF - Saint Marcellin — tournoi de badminton à la mêlée
 
 Une petite appli web de l'association **Badadonf** pour gérer un tournoi de badminton **en double, sans équipes fixes** : à chaque match, les paires sont tirées au sort parmi les joueurs présents, et chacun accumule ses propres résultats.
 
@@ -17,7 +17,7 @@ Pensée pour une table de marque en bord de terrain : un téléphone ou un ordin
 - **Tirage équitable** : passent d'abord ceux qui ont le moins joué (un retardataire entre dans la file au niveau de ceux qui ont le moins joué, sans enchaîner tous les matchs manqués), puis ceux qui attendent depuis le plus longtemps. L'appli évite de reformer les mêmes paires et, si les niveaux sont renseignés, équilibre les équipes.
 - **Joueurs** : bouton « + Joueur » sur la page Terrains pour ajouter un retardataire en quelques secondes ; inscription d'une liste entière ; correction d'un nom, genre (pour les podiums et le mixte), joueur « absent » (blessure, départ) sans perdre ses résultats, niveau facultatif.
 - **Classement individuel** : pourcentage de victoires, puis écart de points moyen par match. Il reste juste même si tout le monde n'a pas joué le même nombre de matchs.
-  Le tableau indique aussi le temps de jeu total et la durée moyenne des matchs de chaque joueur (de la validation des équipes à celle du score).
+  Le tableau indique aussi le temps de jeu total et la durée moyenne des matchs de chaque joueur (de la validation des équipes à celle du score). Un appui sur un intitulé de colonne trie le tableau selon cette colonne (un 2e appui inverse) ; la colonne # garde le rang officiel.
 - **Statistiques** (onglet du même nom) :
   - le tournoi en chiffres : matchs joués, durée moyenne, temps de jeu cumulé, match le plus long, le plus court, plus gros écart, matchs serrés. Chaque case liée à un match indique son numéro, son terrain, les joueurs et le score ; un appui ouvre ce match dans l'onglet Matchs (ou la liste des matchs serrés) ;
   - podiums général, femmes et hommes au choix : % de victoires, écart de points cumulé, plus longue série de victoires, points par match, temps de jeu. Pour les moyennes, seuls les joueurs ayant joué au moins le nombre médian de matchs sont classés ;

@@ -1,11 +1,11 @@
 // Service worker : garde l'appli en mémoire pour qu'elle marche sans réseau.
 // Après une modification de l'appli, augmentez VERSION ici et le ?v= de style.css et app.js dans index.html.
-const VERSION = 'tournoi-v14';
+const VERSION = 'tournoi-v15';
 const FILES = [
   './',
   './index.html',
-  './style.css?v=14',
-  './app.js?v=14',
+  './style.css?v=15',
+  './app.js?v=15',
   './logo.svg',
   './vendor/qrcode.js',
   './manifest.webmanifest',

@@ -204,3 +204,10 @@ button.tile:hover{border-color:var(--mark)}
 .orgadd input{flex:1 1 220px}
 .gmiss{color:var(--neg);font-weight:600}
 .addwarn{color:var(--neg)}
+/* Tri du classement */
+table.rank th{padding:0}
+.thb{all:unset;box-sizing:border-box;display:flex;gap:4px;justify-content:flex-end;align-items:center;width:100%;min-height:44px;padding:8px;cursor:pointer;font:600 14px var(--body);color:var(--mut);white-space:nowrap}
+table.rank th:nth-child(2) .thb{justify-content:flex-start}
+.thb.on{color:var(--ink)}
+.thb span{font-size:11px;min-width:9px}
+.thb:focus-visible{outline:3px solid var(--mark);outline-offset:-3px}
