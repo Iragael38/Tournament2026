@@ -202,3 +202,5 @@ button.tile:hover{border-color:var(--mark)}
 .quick .note{margin-top:10px}
 .orgadd{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .orgadd input{flex:1 1 220px}
+.gmiss{color:var(--neg);font-weight:600}
+.addwarn{color:var(--neg)}
