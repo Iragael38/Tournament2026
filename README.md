@@ -14,8 +14,8 @@ Pensée pour une table de marque en bord de terrain : un téléphone ou un ordin
   3. *Valider les scores* : on saisit les scores au fil des fins de match, puis un seul bouton valide tous les scores saisis. Les terrains sans score sont laissés en cours.
 - **Type de match** : *mélange libre* (sans critère) ou *mixte* (chaque équipe = une femme et un homme). Un bouton l'applique à tous les terrains, et un bouton en haut de chaque terrain le change pour ce terrain seulement. Le mixte utilise le genre renseigné dans l'onglet Joueurs.
 - **Ajuster une proposition** : chaque joueur d'un terrain proposé se remplace par un joueur existant (en attente, du même terrain ou d'un autre terrain à valider) ; les deux joueurs échangent leur place.
-- **Tirage équitable** : passent d'abord ceux qui ont le moins joué, puis ceux qui attendent depuis le plus longtemps. L'appli évite de reformer les mêmes paires et, si les niveaux sont renseignés, équilibre les équipes.
-- **Joueurs** : ajout des retardataires en cours de tournoi, correction d'un nom, genre (pour les podiums), joueur « absent » (blessure, départ) sans perdre ses résultats, niveau facultatif.
+- **Tirage équitable** : passent d'abord ceux qui ont le moins joué (un retardataire entre dans la file au niveau de ceux qui ont le moins joué, sans enchaîner tous les matchs manqués), puis ceux qui attendent depuis le plus longtemps. L'appli évite de reformer les mêmes paires et, si les niveaux sont renseignés, équilibre les équipes.
+- **Joueurs** : bouton « + Joueur » sur la page Terrains pour ajouter un retardataire en quelques secondes ; inscription d'une liste entière ; correction d'un nom, genre (pour les podiums et le mixte), joueur « absent » (blessure, départ) sans perdre ses résultats, niveau facultatif.
 - **Classement individuel** : pourcentage de victoires, puis écart de points moyen par match. Il reste juste même si tout le monde n'a pas joué le même nombre de matchs.
   Le tableau indique aussi le temps de jeu total et la durée moyenne des matchs de chaque joueur (de la validation des équipes à celle du score).
 - **Statistiques** (onglet du même nom) :
@@ -30,7 +30,14 @@ Pensée pour une table de marque en bord de terrain : un téléphone ou un ordin
 ## Utilisation
 
 1. Ouvrir l'appli dans Chrome (Android) ou n'importe quel navigateur récent.
-2. Onglet **Joueurs** : coller la liste des inscrits, un nom par ligne, suivi si besoin du genre (`Camille, F` ou `Léo, H`).
+2. Onglet **Joueurs** › *Inscrire une liste* : coller la liste des inscrits, **un joueur par ligne**, avec si besoin le genre et le niveau :
+   ```
+   Camille, F
+   Léo ; H ; 3
+   Sarah (F)
+   Hugo
+   ```
+   On peut aussi copier directement les colonnes d'un tableur (Nom, Genre, Niveau) ; une ligne d'en-tête est ignorée. Genre : F/H ou Femme/Homme ; niveau : 1, 2, 3 ou débutant/moyen/confirmé. Les noms déjà inscrits sont ignorés et un bilan s'affiche.
 3. Onglet **Réglages** : vérifier le nombre de terrains (6 par défaut) et les points (21).
 4. Onglet **Terrains** : utiliser les trois boutons en bas d'écran, dans l'ordre : **1 Remplir les terrains**, **2 Valider les équipes**, **3 Valider les scores saisis**.
 
@@ -52,12 +59,11 @@ Un organisateur peut publier le tournoi : chacun scanne alors un QR code et suit
 Projet Firebase `badadonf-tournoi`, base Firestore et connexion Google déjà créées. Il reste :
 
 1. **Règles de sécurité** : Firestore › onglet *Règles* : remplacer le contenu par celui de [`firestore.rules`](firestore.rules), puis *Publier*. À refaire à chaque modification de ce fichier.
-2. **Liste des organisateurs** : Firestore › onglet *Données* › *Commencer une collection* :
-   - ID de collection : `config`
-   - ID du document : `organisateurs`
-   - champ `emails`, type **array**, avec une valeur (type *string*) par adresse, **en minuscules**.
+2. **Liste des organisateurs** : Firestore › onglet *Données* › collection `config`, document `organisateurs`, avec deux champs de type **array** (une valeur *string* par adresse, **en minuscules**) :
+   - `admins` : administrateurs (saisie + gestion de la liste depuis l'appli) ;
+   - `emails` : organisateurs (saisie des scores).
 
-   Pour ajouter un organisateur plus tard, il suffit d'ajouter une valeur à ce tableau : les règles n'ont pas à changer.
+   Ensuite, un administrateur gère la liste depuis l'appli : Réglages › **Organisateurs** (ajouter, retirer, nommer ou retirer un administrateur). Il reste toujours au moins un administrateur, et personne ne peut se retirer soi-même.
 3. **Domaine autorisé** : Authentication › Paramètres › Domaines autorisés : `iragael38.github.io`.
 
 La configuration publique du projet est dans `cloud.js` (ces valeurs ne sont pas secrètes). Le SDK Firebase est embarqué dans `vendor/firebase.js` (voir `tools/README.md`) et n'est chargé que si l'on publie ou consulte un tournoi en ligne.

@@ -26,11 +26,28 @@ let S=RO?Object.assign(fresh(),{name:'Chargement…'}):(load()||fresh()), tab='c
 let takeOpen=false,cloudMod=null,cloudUser=null,cloudReady=false,cs={st:'',at:0,err:''},pubTimer=null,roState='load',roAt=0,roErr='',roData=null,roVer=0;
 // Liste des tournois en ligne (organisateurs), conflit éventuel avec un autre appareil
 let onlineList=null,listErr='',conflict=null,forceNext=false,cloudNote='';
+// Organisateurs (config/organisateurs) : null = pas encore chargés
+let orgs=null,orgErr='',orgMsg='';
 function cloudLib(){
   if(cloudMod)return Promise.resolve(cloudMod);
-  return import('./cloud.js?v=10').then(m=>{cloudMod=m;m.onUser(u=>{const was=cloudUser;cloudUser=u;cloudReady=true;
-    if(u&&!RO){refreshList(!was);if(S.cloud&&S.cloud.on)cloudQueue()}else{onlineList=null}render()});return m});
+  return import('./cloud.js?v=11').then(m=>{cloudMod=m;m.onUser(u=>{const was=cloudUser;cloudUser=u;cloudReady=true;
+    if(u&&!RO){refreshList(!was);loadOrgs();if(S.cloud&&S.cloud.on)cloudQueue()}else{onlineList=null;orgs=null}render()});return m});
 }
+async function loadOrgs(){
+  if(!cloudMod||!cloudUser)return;
+  orgErr='';
+  try{orgs=await cloudMod.getOrganizers()}
+  catch(e){orgs={emails:[],admins:[]};orgErr=(e.code||'').includes('permission')?'Votre adresse Google n\'est pas dans la liste des organisateurs : demandez à un administrateur de vous ajouter.':errMsg(e)}
+  render();
+}
+// Enregistre la liste modifiée, puis la relit pour afficher l'état réel.
+async function saveOrgs(next,msg){
+  orgMsg='';
+  try{await cloudMod.saveOrganizers(next);orgMsg=msg}
+  catch(e){orgMsg=(e.code||'').includes('permission')?'Modification refusée : seuls les administrateurs peuvent changer la liste (et chacun doit rester administrateur lui-même).':errMsg(e)}
+  await loadOrgs();
+}
+const okEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 const localEmpty=()=>!S.players.length&&!S.matches.length;
 // Récupère la liste des tournois en ligne ; au premier affichage, charge le plus récent si l'appareil est vide.
 async function refreshList(auto){
@@ -103,6 +120,8 @@ const newId=()=>{const a=new Uint8Array(12);crypto.getRandomValues(a);return Arr
 let podM='pct', barM='pct', barG='all', barAsc=true;
 // Onglet Matchs : match mis en évidence (depuis les statistiques) et filtre éventuel ('serres')
 let matchFocus=null, mFilter='';
+// Ajout rapide d'un joueur (formulaire ouvert ou non, genre choisi) et dernier bilan d'ajout
+let quick={open:false,g:''}, addMsg='';
 const mNo=m=>S.matches.indexOf(m)+1;
 const mDur=m=>m.start&&m.end>m.start?m.end-m.start:0;
 const mDesc=m=>`${m.a.map(nm).join(' & ')} contre ${m.b.map(nm).join(' & ')}, ${m.sa}–${m.sb}`;
@@ -123,12 +142,23 @@ function stats(){
     const d=m.start&&m.end>m.start?m.end-m.start:0;
     [[m.a,m.sa,m.sb],[m.b,m.sb,m.sa]].forEach(([t,f,a])=>t.forEach(i=>{const s=st[i];if(!s)return;s.j++;s.pf+=f;s.pa+=a;if(f>a){s.v++;s.cur++;s.best=Math.max(s.best,s.cur)}else s.cur=0;s.last=Math.max(s.last,m.end||0);if(d){s.dur+=d;s.nd++}}));
   });
+  // jq : matchs comptés pour l'ordre de passage. Un retardataire reçoit un crédit (j0) égal au nombre de matchs
+  // des joueurs présents qui ont le moins joué : il entre dans la file à leur niveau, sans enchaîner les matchs.
+  S.players.forEach(p=>st[p.id].jq=st[p.id].j+(p.j0||0));
   return st;
+}
+// Crédit de matchs à donner à un joueur qui arrive (ou revient) en cours de tournoi.
+function catchUp(p,st){
+  st=st||stats();
+  const others=S.players.filter(x=>x.on&&x!==p&&st[x.id]);
+  if(!others.length)return;
+  const minQ=Math.min(...others.map(x=>st[x.id].jq));
+  p.j0=Math.max(p.j0||0,minQ-st[p.id].j);
 }
 // Ordre d'attente : moins de matchs joués d'abord, puis celui qui attend depuis le plus longtemps
 function queue(st){
   const busy=busySet();
-  return S.players.filter(p=>p.on&&!busy.has(p.id)).sort((x,y)=>(st[x.id].j-st[y.id].j)||(st[x.id].last-st[y.id].last)||(x.id-y.id));
+  return S.players.filter(p=>p.on&&!busy.has(p.id)).sort((x,y)=>(st[x.id].jq-st[y.id].jq)||(st[x.id].last-st[y.id].last)||(x.id-y.id));
 }
 const SPLITS=[[[0,1],[2,3]],[[0,2],[1,3]],[[0,3],[1,2]]];
 // Type de match d'un terrain : 'libre' (mélange sans critère) ou 'mixte' (chaque équipe = une femme + un homme).
@@ -141,7 +171,7 @@ const isMixed=m=>[m.a,m.b].every(t=>t.map(i=>P(i)?.g).sort().join('')==='FH');
 function pick(mode){
   const st=stats(),q=queue(st);
   if(q.length<4)return null;
-  const rank=new Map(q.map((p,i)=>[p.id,i])),minJ=st[q[0].id].j,lv=p=>p.lv||2;
+  const rank=new Map(q.map((p,i)=>[p.id,i])),minJ=st[q[0].id].jq,lv=p=>p.lv||2;
   const groups=[];
   if(mode==='mixte'){
     const F=q.filter(p=>p.g==='F').slice(0,6),H=q.filter(p=>p.g==='H').slice(0,6);
@@ -154,7 +184,7 @@ function pick(mode){
   }
   let best=null,bc=Infinity;
   for(const {g,splits} of groups){
-    const base=g.reduce((s,p)=>s+rank.get(p.id)*3+(st[p.id].j-minJ)*15,0);
+    const base=g.reduce((s,p)=>s+rank.get(p.id)*3+(st[p.id].jq-minJ)*15,0);
     for(const [x,y] of splits){
       const A=[g[x[0]],g[x[1]]],B=[g[y[0]],g[y[1]]];
       let cost=base+Math.random()*0.5;
@@ -255,7 +285,7 @@ function vCourts(st){
   const q=queue(st),nf=freeCourts().length,np=props().length,nl=live().length;
   if(RO)return roBar()+(roState==='ok'?grid(st,true)+vQueue(st,q):'')+vTakeover();
   if(!S.players.length)return `<div class="empty"><h2>Aucun joueur pour l'instant</h2><p class="mut">Ajoutez les inscrits dans l'onglet Joueurs, ou testez avec des joueurs fictifs.</p><button class="pri" data-act="demo">Charger 36 joueurs fictifs</button></div>`;
-  const bar=`<div class="bar"><label class="sw"><input type="checkbox" id="auto" ${S.auto?'checked':''}> Proposer le match suivant dès qu'un terrain se libère</label><span class="sp"></span><button data-act="tv">Mode écran</button><button data-act="qr">${S.cloud&&S.cloud.on?'QR spectateurs':'QR code'}</button><button class="ghost" data-act="rand" ${live().length?'':'disabled'} title="Pour tester l'appli : remplit les scores vides des matchs en cours, sans les valider">Scores aléatoires (test)</button></div>`;
+  const bar=`<div class="bar"><label class="sw"><input type="checkbox" id="auto" ${S.auto?'checked':''}> Proposer le match suivant dès qu'un terrain se libère</label><span class="sp"></span><button class="pri" data-act="qopen" aria-expanded="${quick.open}">+ Joueur</button><button data-act="tv">Mode écran</button><button data-act="qr">${S.cloud&&S.cloud.on?'QR spectateurs':'QR code'}</button><button class="ghost" data-act="rand" ${live().length?'':'disabled'} title="Pour tester l'appli : remplit les scores vides des matchs en cours, sans les valider">Scores aléatoires (test)</button></div>`;
   const ms=[];for(let c=1;c<=S.courts;c++)ms.push(modeOf(c));
   const all=ms.every(x=>x==='mixte')?'mixte':ms.every(x=>x==='libre')?'libre':'';
   const modebar=`<div class="bar modebar"><span>Type de match pour tous les terrains :</span><div class="chips seg" role="group">
@@ -267,7 +297,7 @@ function vCourts(st){
     <button data-act="teamsall" ${np?'':'disabled'}><b>2</b> Valider les équipes${np?` (${np})`:''}</button>
     <button class="pri" data-act="okall" ${nl?'':'disabled'}><b>3</b> Valider les scores saisis</button>
     ${bulk?`<p class="bulk" role="status">${esc(bulk)}</p>`:''}</div>`;
-  return (conflict?`<div class="conflict" role="alert"><b>Envoi en ligne arrêté</b> : ce tournoi a été modifié depuis un autre appareil. <button data-act="gosettings">Choisir quelle version garder</button></div>`:'')+bar+modebar+grid(st)+actions+vQueue(st,q);
+  return (conflict?`<div class="conflict" role="alert"><b>Envoi en ligne arrêté</b> : ce tournoi a été modifié depuis un autre appareil. <button data-act="gosettings">Choisir quelle version garder</button></div>`:'')+bar+vQuick('courts')+modebar+grid(st)+actions+vQueue(st,q);
 }
 // Bandeau du mode spectateur
 function roBar(){
@@ -364,6 +394,18 @@ function vStats(st){
     ${B.min?`<p class="mut note">En pâle : moins de ${minJ} matchs joués, valeur peu fiable.</p>`:''}${dv?'<p class="mut note">Bleu : plus de points marqués que concédés. Orange : l\'inverse.</p>':''}
   </section>`;
 }
+// Formulaire d'ajout rapide d'un joueur (page Terrains et onglet Joueurs)
+function vQuick(where){
+  if(where==='courts'&&!quick.open)return '';
+  const started=S.matches.some(m=>m.st==='done');
+  return `<div class="card quick"><div class="bar" style="margin:0 0 8px"><h2 style="margin:0">Ajouter un joueur</h2><span class="sp"></span>${where==='courts'?'<button class="ghost" data-act="qopen">Fermer</button>':''}</div>
+    <div class="qrow"><input id="q-name" placeholder="Prénom (et initiale si besoin)" autocomplete="off" autocapitalize="words" enterkeyhint="done" aria-label="Nom du joueur à ajouter">
+      <div class="chips seg" role="group" aria-label="Genre">${['F','H'].map(v=>`<button class="chip${quick.g===v?' on':''}" data-act="qg" data-v="${v}" aria-pressed="${quick.g===v}">${v==='F'?'Femme':'Homme'}</button>`).join('')}</div>
+      <select id="q-lv" aria-label="Niveau (facultatif)"><option value="0">Niveau ?</option><option value="1">1 · débutant</option><option value="2">2 · moyen</option><option value="3">3 · confirmé</option></select>
+      <button class="pri" data-act="add1">Ajouter</button></div>
+    ${addMsg?`<p class="note ok" role="status">${esc(addMsg)}</p>`:''}
+    ${started?'<p class="mut note">Un joueur ajouté en cours de tournoi entre dans la file au niveau de ceux qui ont le moins joué : il ne rattrape pas tous les matchs d\'un coup. Son classement au pourcentage de victoires reste juste.</p>':''}</div>`;
+}
 function vPlayers(st){
   const busy=busySet(),on=S.players.filter(p=>p.on).length;
   const rows=S.players.map(p=>`<div class="prow${p.on?'':' off'}"><div class="n"><input class="pname" data-id="${p.id}" value="${esc(p.name)}" aria-label="Nom du joueur"><small>${st[p.id].j} match${st[p.id].j>1?'s':''}${busy.has(p.id)?' · sur le terrain':''}</small></div>
@@ -371,7 +413,10 @@ function vPlayers(st){
     <select data-act="lv" data-id="${p.id}" aria-label="Niveau de ${esc(p.name)}">${['Niveau ?','1 · débutant','2 · moyen','3 · confirmé'].map((t,i)=>`<option value="${i}" ${(p.lv||0)===i?'selected':''}>${t}</option>`).join('')}</select>
     <button data-act="tog" data-id="${p.id}">${p.on?'Présent':'Absent'}</button>
     ${st[p.id].j||busy.has(p.id)?'':`<button class="ghost warn" data-act="del" data-id="${p.id}" aria-label="Supprimer">✕</button>`}</div>`).join('');
-  return `<div class="grid2"><div class="card"><h2>Ajouter des joueurs</h2><p class="mut" style="margin-top:-6px">Un nom par ligne, suivi si besoin du genre après une virgule (F ou H). On peut en ajouter en cours de tournoi pour les retardataires.</p><textarea id="newp" placeholder="Camille, F&#10;Léo, H&#10;Sarah"></textarea><div class="bar" style="margin:10px 0 0"><button class="pri" data-act="add">Ajouter</button>${S.players.length?'':'<button data-act="demo">36 joueurs fictifs</button>'}</div></div>
+  return `<div class="grid2"><div>${vQuick('players')}<div class="card"><h2>Inscrire une liste</h2>
+    <p class="mut" style="margin-top:-6px">Collez la liste des inscrits, <b>un joueur par ligne</b>. Après le nom, vous pouvez ajouter le genre (F ou H) et le niveau (1, 2, 3), séparés par une virgule ou un point-virgule. Vous pouvez aussi copier directement les colonnes d'un tableur (Nom, Genre, Niveau). Les noms déjà inscrits sont ignorés.</p>
+    <textarea id="newp" placeholder="Camille, F&#10;Léo ; H ; 3&#10;Sarah (F)&#10;Hugo"></textarea>
+    <div class="bar" style="margin:10px 0 0"><button class="pri" data-act="add">Ajouter la liste</button>${S.players.length?'':'<button data-act="demo">36 joueurs fictifs</button>'}</div></div></div>
     <div><h2>${S.players.length} joueurs · ${on} présents</h2><p class="mut" style="margin-top:-6px">Touchez un nom pour le corriger. « Absent » retire un joueur des prochains tirages sans effacer ses résultats (blessure, départ). Le niveau est facultatif : s'il est renseigné, les paires sont équilibrées. Le genre sert aux podiums femmes et hommes.</p><div class="plist">${rows||'<p class="mut">Aucun joueur.</p>'}</div></div></div>`;
 }
 function vMatches(){
@@ -417,7 +462,24 @@ function vCloud(){
       <div class="bar"><button data-act="cloudoff">Suspendre la publication</button><button class="warn" data-act="clouddel">Supprimer les résultats en ligne</button></div>
       <p class="mut" style="font-size:14px">Les prénoms, genres et scores sont visibles par toute personne qui a le lien. Supprimez les résultats en ligne après le tournoi.</p>`
     :`<p class="mut">${S.cloud&&S.cloud.id?'Publication suspendue : les spectateurs voient les derniers résultats envoyés.':'Le tournoi n\'est pas encore publié.'}</p><button class="pri" data-act="cloudon">${S.cloud&&S.cloud.id?'Reprendre la publication':'Publier ce tournoi en ligne'}</button>${S.cloud&&S.cloud.id?' <button class="warn" data-act="clouddel">Supprimer les résultats en ligne</button>':''}`);
-  return `<div class="card"><h2>Résultats en ligne</h2>${vConflict()}${cloudNote?`<p class="note ok" role="status">${esc(cloudNote)}</p>`:''}${body}<p class="mut" id="cloudmsg"></p></div>${vOnline()}`;
+  return `<div class="card"><h2>Résultats en ligne</h2>${vConflict()}${cloudNote?`<p class="note ok" role="status">${esc(cloudNote)}</p>`:''}${body}<p class="mut" id="cloudmsg"></p></div>${vOnline()}${vOrgs()}`;
+}
+// Carte « Organisateurs » : liste, et gestion par les administrateurs
+function vOrgs(){
+  if(RO||!cloudUser)return '';
+  if(orgs===null)return '<div class="card"><h2>Organisateurs</h2><p class="mut">Chargement…</p></div>';
+  if(orgErr)return `<div class="card"><h2>Organisateurs</h2><p class="cloudst bad">${esc(orgErr)}</p></div>`;
+  const me=(cloudUser.email||'').toLowerCase(),admin=orgs.admins.includes(me);
+  const all=[...new Set([...orgs.admins,...orgs.emails])].sort((a,b)=>(orgs.admins.includes(b)-orgs.admins.includes(a))||a.localeCompare(b));
+  const rows=all.map(e=>{const isA=orgs.admins.includes(e),self=e===me;
+    return `<div class="orow"><div><b>${esc(e)}</b>${isA?' <span class="tagc">admin</span>':''}${self?' <span class="mut">(vous)</span>':''}<small>${isA?'Saisit les scores et gère cette liste':'Saisit les scores'}</small></div>
+      ${admin&&!self?`<div class="bar" style="margin:0"><button class="ghost" data-act="orgrole" data-v="${esc(e)}">${isA?'Retirer admin':'Nommer admin'}</button><button class="ghost warn" data-act="orgdel" data-v="${esc(e)}">Retirer</button></div>`:''}</div>`}).join('');
+  const form=admin?`<div class="qrow orgadd"><input id="org-email" type="email" inputmode="email" autocomplete="off" placeholder="adresse Gmail de la personne" aria-label="Adresse Google à ajouter">
+      <select id="org-role" aria-label="Rôle"><option value="org">Organisateur</option><option value="admin">Administrateur</option></select>
+      <button class="pri" data-act="orgadd">Ajouter</button></div>
+      <p class="mut note">La personne se connecte ensuite dans l'appli avec ce compte Google : elle peut aussitôt saisir et publier. Un administrateur peut en plus gérer cette liste. Vous ne pouvez pas vous retirer vous-même.</p>`
+    :'<p class="mut note">Seuls les administrateurs peuvent modifier cette liste.</p>';
+  return `<div class="card"><h2>Organisateurs</h2>${orgMsg?`<p class="note ok" role="status">${esc(orgMsg)}</p>`:''}<div class="olist">${rows||'<p class="mut">Liste vide.</p>'}</div>${form}</div>`;
 }
 // Liste des tournois en ligne, pour reprendre un tournoi sur cet appareil
 function vOnline(){
@@ -454,16 +516,47 @@ function twoStep(btn,label,fn){
 }
 const DEMO_F=new Set('Camille Sarah Inès Manon Chloé Léa Emma Lina Jade Zoé Alice Clara Eva Julie Anna Lou Rose Margaux'.split(' '));
 const DEMO='Camille Léo Sarah Hugo Inès Lucas Manon Nathan Chloé Théo Léa Louis Emma Jules Lina Adam Jade Tom Zoé Noah Alice Paul Clara Arthur Eva Maël Julie Victor Anna Sacha Lou Gabriel Rose Ethan Margaux Raphaël'.split(' ');
-function addNames(list){
-  const have=new Set(S.players.map(p=>p.name.toLowerCase()));let n=0;
-  list.map(s=>s.trim()).filter(Boolean).forEach(line=>{
-    // « Camille, F » ou « Camille (F) » : le genre est facultatif
-    const mt=line.match(/^(.*?)\s*(?:,\s*|\(\s*)([HFhf])\s*\)?$/),name=(mt?mt[1]:line).trim(),g=mt?mt[2].toUpperCase():'';
-    if(!name||have.has(name.toLowerCase()))return;have.add(name.toLowerCase());S.players.push({id:S.seq++,name,lv:0,g,on:true,t:Date.now()});n++});
-  return n;
+// Lit une ligne d'inscription : « Camille », « Camille, F », « Camille (F) », « Camille ; Femme ; 2 »,
+// ou une ligne copiée d'un tableur (colonnes séparées par des tabulations). Genre : F/H, Femme/Homme (M = homme).
+// Niveau : 1, 2, 3 ou débutant / moyen / confirmé.
+const G_WORDS={f:'F',femme:'F',fille:'F',dame:'F',h:'H',homme:'H',m:'H',garcon:'H',garçon:'H',masculin:'H',feminin:'F',féminin:'F'};
+const LV_WORDS={'1':1,'2':2,'3':3,debutant:1,débutant:1,moyen:2,intermediaire:2,intermédiaire:2,confirme:3,confirmé:3,expert:3};
+function parseLine(line){
+  let name=line.trim(),g='',lv=0;
+  const par=name.match(/^(.*?)\s*\(\s*([^)]*)\)\s*$/);
+  let rest=[];
+  if(par){name=par[1];rest=par[2].split(/[,;\s]+/)}
+  else{const parts=name.split(/\t|;|,/);name=parts.shift();rest=parts}
+  for(const tok of rest.map(x=>x.trim().toLowerCase()).filter(Boolean)){
+    if(!g&&G_WORDS[tok])g=G_WORDS[tok];else if(!lv&&LV_WORDS[tok])lv=LV_WORDS[tok];
+  }
+  return {name:name.trim().replace(/\s+/g,' '),g,lv};
 }
+// Ajoute des joueurs. Renvoie un bilan : ajoutés (avec genres) et doublons ignorés.
+function addNames(list,one){
+  const have=new Set(S.players.map(p=>p.name.toLowerCase())),st=S.matches.length?stats():null;
+  const res={n:0,F:0,H:0,X:0,dup:[]};
+  list.forEach((line,i)=>{
+    if(!line.trim())return;
+    const r=one||parseLine(line);
+    if(!one&&i===0&&/^(nom|prénom|prenom|joueur|name)\b/i.test(r.name)&&list.length>1)return; // ligne d'en-tête d'un tableur
+    if(!r.name)return;
+    if(have.has(r.name.toLowerCase())){res.dup.push(r.name);return}
+    have.add(r.name.toLowerCase());
+    const p={id:S.seq++,name:r.name,lv:r.lv||0,g:r.g||'',on:true,t:Date.now()};
+    S.players.push(p);
+    if(st){st[p.id]={j:0,jq:0,last:p.t,part:{},opp:{}};catchUp(p,st);st[p.id].jq=p.j0||0}
+    res.n++;res[p.g||'X']++;
+  });
+  return res;
+}
+const addSummary=r=>{
+  if(!r.n&&!r.dup.length)return 'Aucun nom à ajouter.';
+  const g=[r.F&&`${r.F} F`,r.H&&`${r.H} H`,r.X&&`${r.X} sans genre`].filter(Boolean).join(', ');
+  return (r.n?`${r.n} joueur${r.n>1?'s':''} ajouté${r.n>1?'s':''}${g?` (${g})`:''}.`:'Aucun nouveau joueur.')+(r.dup.length?` Déjà inscrit${r.dup.length>1?'s':''}, ignoré${r.dup.length>1?'s':''} : ${r.dup.slice(0,6).join(', ')}${r.dup.length>6?'…':''}.`:'');
+};
 document.addEventListener('click',e=>{
-  const t=e.target.closest('[data-tab]');if(t){tab=t.dataset.tab;editing=null;matchFocus=null;mFilter='';render();return}
+  const t=e.target.closest('[data-tab]');if(t){tab=t.dataset.tab;editing=null;matchFocus=null;mFilter='';addMsg='';render();return}
   const b=e.target.closest('button[data-act]');if(!b)return;
   const id=+b.dataset.id,m=S.matches.find(x=>x.id===id);
   switch(b.dataset.act){
@@ -498,8 +591,17 @@ document.addEventListener('click',e=>{
     case 'cancel':twoStep(b,'Confirmer ?',()=>{S.matches=S.matches.filter(x=>x.id!==id);commit()});break;
     case 'tv':document.body.classList.add('tv');try{document.documentElement.requestFullscreen?.().catch(()=>{})}catch(err){}render();break;
     case 'demo':addNames(DEMO.map(n=>n+(DEMO_F.has(n)?', F':', H')));tab='courts';if(S.auto)fill();commit();break;
-    case 'add':{const n=addNames($('#newp').value.split('\n'));commit();if(!n)$('#newp').placeholder='Aucun nouveau nom (déjà présents ?)';if(S.auto&&n){fill();commit()}break;}
-    case 'tog':{const p=P(id);p.on=!p.on;if(p.on&&S.auto)fill();commit();break;}
+    case 'add':{const r=addNames($('#newp').value.split('\n'));addMsg=addSummary(r);if(S.auto&&r.n)fill();commit();break;}
+    case 'add1':{
+      const nm1=($('#q-name')||{}).value||'',r=parseLine(nm1);
+      if(!r.name.trim()){addMsg='Saisissez un nom.';render();$('#q-name')?.focus();break}
+      r.g=quick.g||r.g;r.lv=+(($('#q-lv')||{}).value||0)||r.lv;
+      const res=addNames([nm1],r);addMsg=addSummary(res);
+      if(res.n){quick={open:quick.open,g:''};if(S.auto)fill()}
+      commit();setTimeout(()=>$('#q-name')?.focus(),0);break;}
+    case 'qopen':quick.open=!quick.open;addMsg='';render();if(quick.open)setTimeout(()=>$('#q-name')?.focus(),0);break;
+    case 'qg':quick.g=quick.g===b.dataset.v?'':b.dataset.v;{const v=$('#q-name')?.value||'',l=$('#q-lv')?.value||'0';render();if($('#q-name')){$('#q-name').value=v;$('#q-lv').value=l;$('#q-name').focus()}}break;
+    case 'tog':{const p=P(id);p.on=!p.on;if(p.on)catchUp(p);if(p.on&&S.auto)fill();commit();break;}
     case 'del':S.players=S.players.filter(p=>p.id!==id);commit();break;
     case 'edit':editing=id;render();break;
     case 'ecancel':editing=null;render();break;
@@ -517,6 +619,17 @@ document.addEventListener('click',e=>{
     case 'cloudlogin':{const msg=()=>document.getElementById('cloudmsg');b.disabled=true;
       cloudLib().then(()=>{render();return cloudMod.login()}).then(()=>{render()}).catch(err=>{render();const el=msg();if(el)el.textContent=errMsg(err)});break;}
     case 'cloudlogout':cloudMod&&cloudMod.logout().then(render);break;
+    case 'orgadd':{
+      const v=(($('#org-email')||{}).value||'').trim().toLowerCase(),role=($('#org-role')||{}).value;
+      if(!okEmail(v)){orgMsg='Adresse invalide.';render();break}
+      const n={emails:orgs.emails.filter(x=>x!==v),admins:orgs.admins.filter(x=>x!==v)};
+      (role==='admin'?n.admins:n.emails).push(v);
+      b.disabled=true;saveOrgs(n,`${v} ajouté comme ${role==='admin'?'administrateur':'organisateur'}.`);break;}
+    case 'orgrole':{const v=b.dataset.v,isA=orgs.admins.includes(v);
+      const n={emails:orgs.emails.filter(x=>x!==v),admins:orgs.admins.filter(x=>x!==v)};
+      (isA?n.emails:n.admins).push(v);
+      saveOrgs(n,isA?`${v} reste organisateur mais n'est plus administrateur.`:`${v} est maintenant administrateur.`);break;}
+    case 'orgdel':{const v=b.dataset.v;twoStep(b,'Confirmer ?',()=>saveOrgs({emails:orgs.emails.filter(x=>x!==v),admins:orgs.admins.filter(x=>x!==v)},`${v} n'est plus organisateur.`));break;}
     case 'cloudlist':onlineList=null;render();refreshList(false);break;
     case 'cloudload':{const t=(onlineList||[]).find(x=>x.id===b.dataset.v);if(!t)break;
       if(localEmpty())loadOnline(t);else twoStep(b,'Confirmer : remplacer ce tournoi ?',()=>loadOnline(t));break;}
@@ -563,6 +676,8 @@ document.addEventListener('change',e=>{
 });
 $('#tvx').addEventListener('click',()=>{document.body.classList.remove('tv');try{document.fullscreenElement&&document.exitFullscreen().catch(()=>{})}catch(err){}render()});
 const tick=setInterval(()=>document.querySelectorAll('.el[data-start]').forEach(el=>el.textContent=fmt(Date.now()-+el.dataset.start)),1000);
+// Entrée dans le champ d'ajout rapide = Ajouter
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='q-name'){e.preventDefault();$('[data-act=add1]')?.click()}});
 // Garde ouvert le panneau « Organisateur ? » après un nouvel affichage
 document.addEventListener('toggle',e=>{if(e.target.classList&&e.target.classList.contains('takeover'))takeOpen=e.target.open},true);
 // Démarrage des résultats en ligne
