@@ -211,3 +211,15 @@ table.rank th:nth-child(2) .thb{justify-content:flex-start}
 .thb.on{color:var(--ink)}
 .thb span{font-size:11px;min-width:9px}
 .thb:focus-visible{outline:3px solid var(--mark);outline-offset:-3px}
+/* Correction des scores et aide */
+.court .prev{margin:8px 4px 0;font-size:13px;color:#c9d3da}
+.court.free .prev{align-self:stretch;text-align:center}
+.linkb{all:unset;cursor:pointer;color:var(--acc);font-weight:600;text-decoration:underline;padding:6px 4px;min-height:32px}
+.linkb:focus-visible{outline:2px solid var(--acc)}
+.bulk .undo{min-height:36px;padding:4px 12px;margin-left:6px;font-size:14px;border-color:var(--mark)}
+.emsg{grid-column:1/-1;color:var(--neg);margin:6px 0 0}
+.emsg:empty{display:none}
+.help ol{margin:4px 0 8px;padding-left:1.3em}
+.help li{margin:4px 0}
+.help p{margin:6px 0}
+.helpb{min-width:44px;font-weight:700}

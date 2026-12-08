@@ -22,7 +22,9 @@ Pensée pour une table de marque en bord de terrain : un téléphone ou un ordin
   - le tournoi en chiffres : matchs joués, durée moyenne, temps de jeu cumulé, match le plus long, le plus court, plus gros écart, matchs serrés. Chaque case liée à un match indique son numéro, son terrain, les joueurs et le score ; un appui ouvre ce match dans l'onglet Matchs (ou la liste des matchs serrés) ;
   - podiums général, femmes et hommes au choix : % de victoires, écart de points cumulé, plus longue série de victoires, points par match, temps de jeu. Pour les moyennes, seuls les joueurs ayant joué au moins le nombre médian de matchs sont classés ;
   - graphique en barres de tous les joueurs, du plus petit au plus grand (ou l'inverse), filtrable par genre : % de victoires, écart cumulé, points marqués, points par match, matchs joués, temps de jeu, durée moyenne.
-- **Historique** : correction ou suppression d'un score saisi par erreur.
+- **Contrôle des scores** (Réglages) : *règles du badminton* par défaut (le vainqueur atteint 21 avec 2 points d'écart, au-delà le match s'arrête dès 2 points d'avance, au plus tard à 30 ; plafond 21 pour un match en 15, 15 pour un match en 11), ou *score libre* pour des matchs au temps (égalités acceptées). Un score hors règles peut être gardé en le validant deux fois (abandon, blessure).
+- **Corriger un score** : bouton « Annuler » juste après une validation (tant que le match suivant du terrain n'est pas lancé), lien « corriger » sous chaque terrain pour le match précédent, ou onglet Matchs › Modifier, avec un bouton « ⇄ Inverser » si les scores ont été attribués à la mauvaise équipe.
+- **Aide** : encadré « Comment ça marche » sur la page Terrains (bouton « ? » pour le rouvrir).
 - **Mode écran** : terrains et classement en grand, pour une télé ou un vidéoprojecteur.
 - **Hors ligne** : une fois ouverte, l'appli fonctionne sans réseau et peut s'installer sur l'écran d'accueil.
 - **Test** : 36 joueurs fictifs, et un bouton « Scores aléatoires (test) » sur la page Terrains qui remplit les scores vides des matchs en cours ; on les valide ensuite avec le bouton 3, comme en vrai.
