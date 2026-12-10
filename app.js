@@ -138,6 +138,11 @@ let podM='pct', barM='pct', barG='all', barAsc=true;
 let matchFocus=null, mFilter='';
 // Ajout rapide d'un joueur (formulaire ouvert ou non, genre choisi) et dernier bilan d'ajout
 let quick={open:false,g:''}, addMsg='';
+// Dernière validation de scores, pour « Annuler » : [{id: match validé, nid: match proposé ensuite sur ce terrain}]
+let undo=null, prefill={};
+// Encadré d'aide de la page Terrains (fermé = préférence de l'appareil)
+let helpForce=false;
+const helpClosed=()=>{try{return localStorage.getItem('badmelee-aide')==='ferme'}catch(e){return false}};
 const mNo=m=>S.matches.indexOf(m)+1;
 const mDur=m=>m.start&&m.end>m.start?m.end-m.start:0;
 const mDesc=m=>`${m.a.map(nm).join(' & ')} contre ${m.b.map(nm).join(' & ')}, ${m.sa}–${m.sb}`;
@@ -254,13 +259,31 @@ function redraw(){
 }
 function startMatch(m){m.st='live';m.start=Date.now()}
 // Vérifie un score saisi. Renvoie un message d'erreur, ou '' si le score est valable.
+// Plafond selon le nombre de points : 21 → 30 (règle officielle), 15 → 21, 11 → 15 (convention).
+const CAP={21:30,15:21,11:15};
+const capOf=t=>CAP[t]||t+9;
+// Vérifie un score. Renvoie '' si le score est valable, sinon un message.
+// Mode « règles du badminton » : 2 points d'écart et plafond. Un score refusé par ces règles peut être forcé
+// (abandon, blessure) : force = vrai. Mode « score libre » (matchs au temps) : tout score est accepté, égalités comprises.
 function checkScore(sa,sb,force){
   if(isNaN(sa)||isNaN(sb))return 'Saisissez les deux scores.';
   if(sa<0||sb<0)return 'Les scores doivent être positifs.';
+  if(S.scoring==='libre')return '';
   if(sa===sb)return 'Il faut un gagnant : les scores sont égaux.';
-  if(Math.max(sa,sb)<S.target&&!force)return `Aucune équipe n'atteint ${S.target}.`;
-  return '';
+  if(force)return '';
+  const w=Math.max(sa,sb),l=Math.min(sa,sb),T=S.target,cap=capOf(T),sc=`${w}–${l}`;
+  if(w<T)return `${sc} : aucune équipe n'atteint ${T}.`;
+  if(w===T&&l<=T-2)return '';
+  if(w>T&&w<cap&&l===w-2)return '';
+  if(w===cap&&l>=cap-2)return '';
+  if(w>cap)return `${sc} n'est pas possible : le match s'arrête à ${cap} points.`;
+  if(w===T)return `${sc} n'est pas possible : à ${T-1} partout, il faut 2 points d'écart (${T+1}–${T-1}, ${T+2}–${T}…).`;
+  if(w===cap)return `${sc} n'est pas possible : à ${cap} points, l'adversaire a forcément ${cap-2} ou ${cap-1}.`;
+  if(l===w-1)return `${sc} n'est pas possible : il faut 2 points d'écart pour gagner.`;
+  return `${sc} n'est pas possible : au-delà de ${T}, le match s'arrête dès qu'une équipe a 2 points d'avance (${w}–${w-2}).`;
 }
+// Un score refusé par les règles peut être forcé ; pas un score manquant, négatif ou à égalité.
+const forcible=err=>!!err&&!/^(Saisissez|Les scores|Il faut)/.test(err);
 function finish(m,sa,sb){Object.assign(m,{sa,sb,st:'done',end:Date.now()});delete notes[m.id]}
 function fill(){let n=0;for(const c of freeCourts()){if(launch(c))n++}return n}
 function commit(){save();render()}
@@ -286,13 +309,19 @@ function picker(m,slot,q,st){
   </select>`;
 }
 
+// Dernier match terminé de chaque terrain, pour la ligne « Match précédent · corriger »
+function prevLine(c,tv){
+  if(tv)return '';
+  const pm=S.matches.filter(m=>m.st==='done'&&m.c===c).pop();
+  return pm?`<p class="prev">Match précédent (n°${mNo(pm)}) : ${pm.sa}–${pm.sb} <button class="linkb" data-act="gomatch" data-id="${pm.id}" data-edit="1">corriger</button></p>`:'';
+}
 function grid(st,tv){
   const am=active(),q=queue(st),max=Math.max(S.courts,...am.map(m=>m.c),0);
   let h='';
   for(let c=1;c<=max;c++){
     const m=am.find(x=>x.c===c),note=m&&notes[m.id]?esc(notes[m.id]):'',md=modeOf(c);
     const mbtn=tv?`<span class="mode">${md==='mixte'?'Mixte':'Libre'}</span>`:`<button class="mode${md==='mixte'?' mx':''}" data-act="cmode" data-c="${c}" title="Changer le type de match de ce terrain">${md==='mixte'?'Mixte':'Libre'}</button>`;
-    if(!m){h+=`<div class="court free"><div class="ch"><b>Terrain ${c}</b>${c<=S.courts?mbtn:''}</div><span>Libre</span>${c<=S.courts&&!tv?`<button class="pri" data-act="launch" data-c="${c}" ${q.length<4?'disabled':''}>Proposer un match</button>`:''}${cnotes[c]&&!tv?`<p class="msg">${esc(cnotes[c])}</p>`:''}</div>`;continue}
+    if(!m){h+=`<div class="court free"><div class="ch"><b>Terrain ${c}</b>${c<=S.courts?mbtn:''}</div><span>Libre</span>${c<=S.courts&&!tv?`<button class="pri" data-act="launch" data-c="${c}" ${q.length<4?'disabled':''}>Proposer un match</button>`:''}${cnotes[c]&&!tv?`<p class="msg">${esc(cnotes[c])}</p>`:''}${prevLine(c,tv)}</div>`;continue}
     if(m.st==='prop'){
       const side=k=>tv?team(k<2?m.a:m.b):picker(m,k,q,st)+picker(m,k+1,q,st);
       const warn=md==='mixte'&&!isMixed(m)?'Attention : les équipes ne sont plus mixtes.':'';
@@ -301,7 +330,7 @@ function grid(st,tv){
         <div class="net"></div>
         <div class="half solo"><div class="names">${side(2)}</div></div>
         ${tv?'':`<div class="cf"><button class="pri" data-act="teams" data-id="${m.id}">Valider les équipes</button><button class="ghost" data-act="cancel" data-id="${m.id}">Retirer</button></div>
-        <p class="msg">${[note,warn].filter(Boolean).join(' ')}</p>`}</div>`;
+        <p class="msg">${[note,warn].filter(Boolean).join(' ')}</p>${prevLine(c)}`}</div>`;
       continue;
     }
     h+=`<div class="court" id="court-${c}"><div class="ch"><b>Terrain ${c}</b><span class="hr">${m.mode==='mixte'?'<span class="mode">Mixte</span>':''}<span class="el" data-start="${m.start}">${fmt(Date.now()-m.start)}</span></span></div>
@@ -309,9 +338,29 @@ function grid(st,tv){
       <div class="net"></div>
       <div class="half${tv?' solo':''}"><div class="names">${team(m.b)}</div>${tv?'':`<input class="sc" id="sb-${m.id}" inputmode="numeric" pattern="[0-9]*" aria-label="Score équipe 2, terrain ${c}">`}</div>
       ${tv?'':`<div class="cf"><button class="pri" data-act="ok" data-id="${m.id}">Valider le score</button><button class="ghost" data-act="unlock" data-id="${m.id}">Équipes</button></div>
-      <p class="msg" id="msg-${m.id}">${note}</p>`}</div>`;
+      <p class="msg" id="msg-${m.id}">${note}</p>${prevLine(c)}`}</div>`;
   }
   return `<div class="courts">${h}</div>`;
+}
+// « Annuler » reste possible tant que le match suivant proposé sur ce terrain n'a pas été validé.
+function undoable(it){
+  const x=S.matches.find(y=>y.id===it.id);if(!x||x.st!=='done')return false;
+  return active().filter(y=>y.c===x.c).every(y=>y.id===it.nid&&y.st==='prop');
+}
+const canUndo=()=>!!(undo&&!RO&&Date.now()-undo.at<15*60000&&undo.items.length&&undo.items.every(undoable));
+// Encadré « Comment ça marche » : affiché tant qu'aucun match n'est terminé (sauf s'il a été fermé), ou à la demande.
+function vHelp(){
+  const noDone=!S.matches.some(m=>m.st==='done');
+  if(!(helpForce||(noDone&&!helpClosed())))return '';
+  return `<div class="card help"><div class="bar" style="margin:0 0 6px"><h2 style="margin:0">Comment ça marche</h2><span class="sp"></span><button class="ghost" data-act="helpclose">Fermer</button></div>
+    <ol>
+      <li><b>Remplir</b> : le bouton <b>1</b> propose des équipes sur les terrains libres (ou « Proposer un match » sur un terrain). Pas satisfait ? Touchez à nouveau <b>1 Nouveau tirage</b>, ou changez un joueur avec le menu de son nom.</li>
+      <li><b>Valider les équipes</b> : bouton <b>2</b> pour tous les terrains, ou « Valider les équipes » sur un terrain. Le chrono démarre.</li>
+      <li><b>Saisir les scores</b> à la fin de chaque match, puis bouton <b>3</b> « Valider les scores saisis » (ou « Valider le score » sur le terrain). Le terrain accueille aussitôt le match suivant.</li>
+    </ol>
+    <p><b>Une erreur de score ?</b> Touchez « Annuler » juste après la validation, ou « corriger » sous le terrain (match précédent), ou onglet <b>Matchs</b> › Modifier.</p>
+    <p><b>Un retardataire ?</b> Bouton « + Joueur ». <b>Mixte ou libre ?</b> Boutons au-dessus des terrains.</p>
+    <p class="mut">Rouvrir cette aide : bouton « ? » en haut de la page.</p></div>`;
 }
 function vQueue(st,q){
   const qh=q.length?q.map((p,i)=>`<span class="chip${i<4?' next':''}">${esc(p.name)}<i>${st[p.id].j}</i></span>`).join(''):'<span class="mut">Personne en attente.</span>';
@@ -321,7 +370,7 @@ function vCourts(st){
   const q=queue(st),nf=freeCourts().length,np=props().length,nl=live().length;
   if(RO)return roBar()+(roState==='ok'?grid(st,true)+vQueue(st,q):'')+vTakeover();
   if(!S.players.length)return `<div class="empty"><h2>Aucun joueur pour l'instant</h2><p class="mut">Ajoutez les inscrits dans l'onglet Joueurs, ou testez avec des joueurs fictifs.</p><button class="pri" data-act="demo">Charger 36 joueurs fictifs</button></div>`;
-  const bar=`<div class="bar"><label class="sw"><input type="checkbox" id="auto" ${S.auto?'checked':''}> Proposer le match suivant dès qu'un terrain se libère</label><span class="sp"></span><button class="pri" data-act="qopen" aria-expanded="${quick.open}">+ Joueur</button><button data-act="tv">Mode écran</button><button data-act="qr">${S.cloud&&S.cloud.on?'QR spectateurs':'QR code'}</button><button class="ghost" data-act="rand" ${live().length?'':'disabled'} title="Pour tester l'appli : remplit les scores vides des matchs en cours, sans les valider">Scores aléatoires (test)</button></div>`;
+  const bar=`<div class="bar"><label class="sw"><input type="checkbox" id="auto" ${S.auto?'checked':''}> Proposer le match suivant dès qu'un terrain se libère</label><span class="sp"></span><button class="ghost helpb" data-act="help" aria-label="Comment ça marche" title="Comment ça marche">?</button><button class="pri" data-act="qopen" aria-expanded="${quick.open}">+ Joueur</button><button data-act="tv">Mode écran</button><button data-act="qr">${S.cloud&&S.cloud.on?'QR spectateurs':'QR code'}</button><button class="ghost" data-act="rand" ${live().length?'':'disabled'} title="Pour tester l'appli : remplit les scores vides des matchs en cours, sans les valider">Scores aléatoires (test)</button></div>`;
   const ms=[];for(let c=1;c<=S.courts;c++)ms.push(modeOf(c));
   const all=ms.every(x=>x==='mixte')?'mixte':ms.every(x=>x==='libre')?'libre':'';
   const modebar=`<div class="bar modebar"><span>Type de match pour tous les terrains :</span><div class="chips seg" role="group">
@@ -332,8 +381,8 @@ function vCourts(st){
     <button data-act="fill" ${(q.length<4||!nf)&&!np?'disabled':''}><b>1</b> ${np?'Nouveau tirage':'Remplir les terrains'}${nf+np?` (${nf+np})`:''}</button>
     <button data-act="teamsall" ${np?'':'disabled'}><b>2</b> Valider les équipes${np?` (${np})`:''}</button>
     <button class="pri" data-act="okall" ${nl?'':'disabled'}><b>3</b> Valider les scores saisis</button>
-    ${bulk?`<p class="bulk" role="status">${esc(bulk)}</p>`:''}</div>`;
-  return (conflict?`<div class="conflict" role="alert"><b>Envoi en ligne arrêté</b> : ce tournoi a été modifié depuis un autre appareil. <button data-act="gosettings">Choisir quelle version garder</button></div>`:'')+bar+vQuick('courts')+modebar+grid(st)+actions+vQueue(st,q);
+    ${bulk||canUndo()?`<p class="bulk" role="status">${esc([undo&&canUndo()?undo.label:'',bulk].filter(Boolean).join(' '))}${canUndo()?` <button class="ghost undo" data-act="undo">Annuler</button>`:''}</p>`:''}</div>`;
+  return (conflict?`<div class="conflict" role="alert"><b>Envoi en ligne arrêté</b> : ce tournoi a été modifié depuis un autre appareil. <button data-act="gosettings">Choisir quelle version garder</button></div>`:'')+bar+vHelp()+vQuick('courts')+modebar+grid(st)+actions+vQueue(st,q);
 }
 // Bandeau du mode spectateur
 function roBar(){
@@ -490,10 +539,11 @@ function vMatches(){
     const no=`<span class="t">T${m.c}<small>n°${mNo(m)}</small></span>`,fc=matchFocus===m.id?' focus':'',rid=`id="match-${m.id}"`;
     if(m.st==='prop')return `<div class="mrow" ${rid}>${no}<span class="tm">${m.a.map(nm).join(' & ')} <span class="mut">contre</span> ${m.b.map(nm).join(' & ')}</span><span class="mut">proposé</span></div>`;
     if(m.st==='live')return `<div class="mrow" ${rid}>${no}<span class="tm">${m.a.map(nm).join(' & ')} <span class="mut">contre</span> ${m.b.map(nm).join(' & ')}</span><span class="mut">en cours</span></div>`;
-    if(editing===m.id)return `<div class="mrow edit" ${rid}>${no}<span class="tm">${m.a.map(nm).join(' & ')} <span class="mut">contre</span> ${m.b.map(nm).join(' & ')}</span>
-      <div class="ed"><input id="ea" inputmode="numeric" value="${m.sa}" aria-label="Score équipe 1"><span class="mut">–</span><input id="eb" inputmode="numeric" value="${m.sb}" aria-label="Score équipe 2"><button class="pri" data-act="esave" data-id="${m.id}">Enregistrer</button><button class="ghost" data-act="ecancel">Fermer</button><button class="ghost warn" data-act="edel" data-id="${m.id}">Supprimer</button></div></div>`;
-    const wa=m.sa>m.sb;
-    return `<div class="mrow${fc}" ${rid}>${no}<span class="tm"><span class="${wa?'w':''}">${m.a.map(nm).join(' & ')}</span> <span class="mut">contre</span> <span class="${wa?'':'w'}">${m.b.map(nm).join(' & ')}</span></span><span class="s">${m.sa}–${m.sb}${mDur(m)?`<small>${fmtDur(mDur(m))}</small>`:''}</span>${RO?'':`<button class="ghost" data-act="edit" data-id="${m.id}">Modifier</button>`}</div>`;
+    if(editing===m.id)return `<div class="mrow edit${fc}" ${rid}>${no}<span class="tm">${m.a.map(nm).join(' & ')} <span class="mut">contre</span> ${m.b.map(nm).join(' & ')}</span>
+      <div class="ed"><input id="ea" inputmode="numeric" value="${m.sa}" aria-label="Score de ${esc(m.a.map(i=>P(i)?.name||'').join(' & '))}"><span class="mut">–</span><input id="eb" inputmode="numeric" value="${m.sb}" aria-label="Score de ${esc(m.b.map(i=>P(i)?.name||'').join(' & '))}"><button class="ghost" data-act="eswap" title="Échanger les deux scores">⇄ Inverser</button><button class="pri" data-act="esave" data-id="${m.id}">Enregistrer</button><button class="ghost" data-act="ecancel">Fermer</button><button class="ghost warn" data-act="edel" data-id="${m.id}">Supprimer</button></div>
+      <p class="msg emsg" id="emsg" role="status"></p></div>`;
+    const wa=m.sa>m.sb,tie=m.sa===m.sb;
+    return `<div class="mrow${fc}" ${rid}>${no}<span class="tm"><span class="${wa?'w':''}">${m.a.map(nm).join(' & ')}</span> <span class="mut">contre</span> <span class="${wa||tie?'':'w'}">${m.b.map(nm).join(' & ')}</span></span><span class="s">${m.sa}–${m.sb}${mDur(m)?`<small>${fmtDur(mDur(m))}</small>`:''}</span>${RO?'':`<button class="ghost" data-act="edit" data-id="${m.id}">Modifier</button>`}</div>`;
   }).join('');
 }
 function vSettings(){
@@ -502,6 +552,8 @@ function vSettings(){
     <label class="field"><span>Nom</span><input id="tname" value="${esc(S.name)}"></label>
     <label class="field"><span>Nombre de terrains</span><input id="tcourts" type="number" min="1" max="20" value="${S.courts}"></label>
     <label class="field"><span>Points pour gagner un match</span><select id="ttarget">${[11,15,21].map(v=>`<option ${S.target===v?'selected':''}>${v}</option>`).join('')}</select></label>
+    <label class="field"><span>Contrôle des scores</span><select id="tscoring"><option value="regles" ${S.scoring!=='libre'?'selected':''}>Règles du badminton (matchs aux points)</option><option value="libre" ${S.scoring==='libre'?'selected':''}>Score libre (matchs au temps)</option></select></label>
+    <p class="mut note" style="margin-top:-6px">${S.scoring==='libre'?'Tous les scores sont acceptés, égalités comprises : pratique pour des matchs joués en un temps donné.':`Le vainqueur doit atteindre ${S.target} avec 2 points d'écart ; au-delà, le match s'arrête dès 2 points d'avance, et au plus tard à ${capOf(S.target)} (ex. ${S.target}–${S.target-2}, ${S.target+3}–${S.target+1}, ${capOf(S.target)}–${capOf(S.target)-1}). Un score hors règles peut être gardé en le validant deux fois (abandon, blessure).`}</p>
     <p class="mut" style="font-size:14px">Le mode « au temps » viendra en version 2.</p></div>
     <div class="card"><h2>Sauvegarde</h2><p class="mut" style="margin-top:-6px">Tout est enregistré automatiquement dans ce navigateur. Par sécurité, copiez la sauvegarde de temps en temps (dans une note ou un message), ou pour reprendre le tournoi sur un autre appareil.</p>
     <textarea id="dump" readonly>${esc(dump)}</textarea><div class="bar" style="margin-top:10px"><button data-act="copy">Copier la sauvegarde</button><span id="copied" class="mut"></span></div>
@@ -568,6 +620,7 @@ function render(){
   else if(RO&&tab!=='courts'&&roState!=='ok')M.innerHTML=roBar();
   else M.innerHTML=tab==='courts'?vCourts(st):tab==='players'?vPlayers(st):tab==='rank'?`<h2>Classement individuel</h2>${vRank(st)}`:tab==='stats'?(vStats(st)||'<div class="empty"><h2>Pas encore de statistiques</h2><p class="mut">Elles apparaîtront dès le premier score validé.</p></div>'):tab==='matches'?vMatches():vSettings();
   for(const id in keep){const i=document.getElementById(id);if(i)i.value=keep[id]}
+  for(const mid in prefill){const a=document.getElementById('sa-'+mid),b=document.getElementById('sb-'+mid);if(a&&b){a.value=prefill[mid].sa;b.value=prefill[mid].sb;delete prefill[mid]}}
 }
 const armed=new Map();
 function twoStep(btn,label,fn){
@@ -637,9 +690,11 @@ document.addEventListener('click',e=>{
     case 'ok':{
       const sa=parseInt($('#sa-'+id).value,10),sb=parseInt($('#sb-'+id).value,10);
       const err=checkScore(sa,sb,!!b.dataset.force);
-      if(err){const msg=$('#msg-'+id);msg.textContent=err+(err.startsWith('Aucune')?' Touchez à nouveau « Valider le score » pour confirmer.':'');if(err.startsWith('Aucune'))b.dataset.force=1;notes[id]=msg.textContent;return}
+      if(err){const msg=$('#msg-'+id);msg.textContent=err+(forcible(err)?' Si c\'est bien le score (abandon, blessure…), touchez à nouveau « Valider le score ».':'');if(forcible(err))b.dataset.force=1;notes[id]=msg.textContent;return}
       finish(m,sa,sb);bulk='';
-      const c=m.c;if(S.auto)launch(c);commit();
+      const c=m.c;if(S.auto)launch(c);
+      undo={at:Date.now(),items:[{id:m.id,nid:(props().find(x=>x.c===c)||{}).id}],label:`Terrain ${c} validé : ${sa}–${sb}.`};
+      commit();
       document.getElementById('court-'+c)?.classList.add('flash');
       break;}
     case 'okall':{
@@ -648,13 +703,22 @@ document.addEventListener('click',e=>{
         const ia=$('#sa-'+x.id),ib=$('#sb-'+x.id);if(!ia||!ib)return;
         if(!ia.value.trim()&&!ib.value.trim()){skip++;return}
         const sa=parseInt(ia.value,10),sb=parseInt(ib.value,10),err=checkScore(sa,sb,false);
-        if(err){bad++;notes[x.id]=err+(err.startsWith('Aucune')?' Validez ce terrain avec son propre bouton pour confirmer.':'');return}
+        if(err){bad++;notes[x.id]=err+(forcible(err)?' Corrigez-le, ou validez ce terrain avec son propre bouton pour le garder quand même.':'');return}
         finish(x,sa,sb);freed.push(x.c);n++;
       });
       if(S.auto)freed.forEach(c=>launch(c));
+      undo=freed.length?{at:Date.now(),items:freed.map(c=>({id:S.matches.filter(x=>x.st==='done'&&x.c===c).pop().id,nid:(props().find(x=>x.c===c)||{}).id})),label:''}:undo;
       bulk=[n?`${n} score${n>1?'s':''} validé${n>1?'s':''}`:'Aucun score validé',skip?`${skip} terrain${skip>1?'s':''} sans score (match en cours)`:'',bad?`${bad} à vérifier`:''].filter(Boolean).join(' · ')+'.';
       commit();freed.forEach(c=>document.getElementById('court-'+c)?.classList.add('flash'));
       break;}
+    case 'help':helpForce=!helpForce;render();break;
+    case 'helpclose':helpForce=false;try{localStorage.setItem('badmelee-aide','ferme')}catch(err){}render();break;
+    case 'undo':{
+      if(!canUndo())break;let n=0;
+      undo.items.forEach(it=>{const x=S.matches.find(y=>y.id===it.id);if(!x||!undoable(it))return;
+        S.matches=S.matches.filter(y=>!(y.id===it.nid&&y.st==='prop'));
+        prefill[x.id]={sa:x.sa,sb:x.sb};x.st='live';delete x.end;delete x.sa;delete x.sb;n++});
+      undo=null;bulk=`Validation annulée${n>1?` sur ${n} terrains`:''} : corrigez le score puis validez à nouveau.`;commit();break;}
     case 'cancel':twoStep(b,'Confirmer ?',()=>{S.matches=S.matches.filter(x=>x.id!==id);commit()});break;
     case 'tv':document.body.classList.add('tv');try{document.documentElement.requestFullscreen?.().catch(()=>{})}catch(err){}render();break;
     case 'demo':addNames(DEMO.map(n=>n+(DEMO_F.has(n)?', F':', H')));tab='courts';if(S.auto)fill();commit();break;
@@ -673,7 +737,10 @@ document.addEventListener('click',e=>{
     case 'del':S.players=S.players.filter(p=>p.id!==id);commit();break;
     case 'edit':editing=id;render();break;
     case 'ecancel':editing=null;render();break;
-    case 'esave':{const sa=parseInt($('#ea').value,10),sb=parseInt($('#eb').value,10);if(isNaN(sa)||isNaN(sb)||sa===sb)return;Object.assign(m,{sa,sb});editing=null;commit();break;}
+    case 'esave':{const sa=parseInt($('#ea').value,10),sb=parseInt($('#eb').value,10),err=checkScore(sa,sb,!!b.dataset.force);
+      if(err){$('#emsg').textContent=err+(forcible(err)?' Si c\'est bien le score, touchez à nouveau « Enregistrer ».':'');if(forcible(err))b.dataset.force=1;return}
+      Object.assign(m,{sa,sb});editing=null;undo=null;commit();break;}
+    case 'eswap':{const a=$('#ea'),c=$('#eb'),t=a.value;a.value=c.value;c.value=t;delete ($('[data-act=esave]')||{dataset:{}}).dataset.force;$('#emsg').textContent='Scores inversés : touchez « Enregistrer » pour garder la correction.';break;}
     case 'edel':twoStep(b,'Confirmer ?',()=>{S.matches=S.matches.filter(x=>x.id!==id);editing=null;commit()});break;
     case 'copy':{const v=$('#dump').value;navigator.clipboard?.writeText(v).then(()=>$('#copied').textContent='Copiée.',()=>{$('#dump').select();$('#copied').textContent='Sélectionnée : copiez-la à la main.'});break;}
     case 'import':{try{const o=JSON.parse($('#imp').value);if(!Array.isArray(o.players)||!Array.isArray(o.matches))throw 0;S=fixIds(Object.assign(fresh(),o));commit();$('#impmsg').textContent='Sauvegarde restaurée.'}catch(err){$('#impmsg').textContent='Sauvegarde illisible.'}break;}
@@ -714,7 +781,7 @@ document.addEventListener('click',e=>{
       {const keep=S;S=o;o.cloud.h=pubHash();S=keep}
       try{localStorage.setItem(KEY,JSON.stringify(o))}catch(err){}
       location.replace(location.pathname)});break;
-    case 'gomatch':{tab='matches';mFilter='';matchFocus=id;editing=null;render();
+    case 'gomatch':{tab='matches';mFilter='';matchFocus=id;editing=b.dataset.edit&&!RO?id:null;render();
       const el=document.getElementById('match-'+id);if(el){const still=matchMedia('(prefers-reduced-motion: reduce)').matches;el.scrollIntoView({block:'center',behavior:still?'auto':'smooth'})}break;}
     case 'gotight':tab='matches';mFilter='serres';matchFocus=null;editing=null;render();window.scrollTo(0,0);break;
     case 'mfilter':mFilter='';render();break;
@@ -742,6 +809,7 @@ document.addEventListener('change',e=>{
   else if(t.id==='tname'){S.name=t.value.trim()||'Tournoi';commit()}
   else if(t.id==='tcourts'){S.courts=Math.max(1,Math.min(20,+t.value||6));if(S.auto)fill();commit()}
   else if(t.id==='ttarget'){S.target=+t.value;commit()}
+  else if(t.id==='tscoring'){S.scoring=t.value;commit()}
 });
 $('#tvx').addEventListener('click',()=>{document.body.classList.remove('tv');try{document.fullscreenElement&&document.exitFullscreen().catch(()=>{})}catch(err){}render()});
 const tick=setInterval(()=>document.querySelectorAll('.el[data-start]').forEach(el=>el.textContent=fmt(Date.now()-+el.dataset.start)),1000);
