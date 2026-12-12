@@ -51,9 +51,9 @@ Un organisateur peut publier le tournoi : chacun scanne alors un QR code et suit
 
 - **Publier** : onglet Réglages › Résultats en ligne › « Se connecter avec Google » puis « Publier ce tournoi en ligne ». Chaque validation (équipes, scores, joueurs) part ensuite automatiquement ; sans réseau, l'envoi se fait au retour de la connexion. Un point « ● en ligne » s'affiche dans l'en-tête.
 - **Partager** : bouton « QR code spectateurs » (Réglages ou page Terrains). Le lien a la forme `…/?voir=<identifiant>`.
-- **Changer d'appareil** : sur un autre téléphone, Réglages › Résultats en ligne › « Se connecter avec Google ». Si l'appareil est vide, le tournoi en ligne le plus récent est chargé automatiquement ; sinon, la carte « Tournois en ligne » liste les tournois avec un bouton « Charger sur cet appareil ». On peut aussi, depuis la page spectateur, « Reprendre la saisie sur cet appareil ».
+- **Changer d'appareil** : sur un autre téléphone, Réglages › Résultats en ligne › « Se connecter avec Google ». Si l'appareil est vide, le tournoi en ligne le plus récent est chargé automatiquement ; sinon, la carte « Tournois en ligne » liste les tournois avec un bouton « Charger sur cet appareil ». On peut aussi, depuis la page spectateur, utiliser le panneau « Organisateur ? Se connecter pour saisir les scores » en haut de la page.
 - **Deux appareils en même temps** : chaque envoi porte un numéro de version. Si un autre appareil a modifié le tournoi entre-temps, l'envoi s'arrête (point rouge, encadré orange) et l'organisateur choisit : « Charger la version en ligne » ou « Envoyer ma version à la place ». Rien n'est écrasé sans ce choix. Un appareil n'envoie que s'il a réellement modifié le tournoi.
-- **Après le tournoi** : « Supprimer les résultats en ligne ».
+- **Après le tournoi** : un administrateur supprime la version en ligne (« Supprimer les résultats en ligne », ou « Supprimer » sur chaque ligne de la carte « Tournois en ligne »). Le tournoi enregistré sur les téléphones n'est pas touché.
 - Sont publiés : prénoms, genres, matchs et scores. Les niveaux ne sont pas publiés.
 
 ### Configuration Firebase (une seule fois)

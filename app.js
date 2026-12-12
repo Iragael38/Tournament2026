@@ -61,6 +61,8 @@ async function saveOrgs(next,msg){
   catch(e){orgMsg=(e.code||'').includes('permission')?'Modification refusée : seuls les administrateurs peuvent changer la liste (et chacun doit rester administrateur lui-même).':errMsg(e)}
   await loadOrgs();
 }
+// Vrai si la personne connectée est administrateur (liste des organisateurs chargée).
+const isAdmin=()=>!!(cloudUser&&orgs&&!orgErr&&orgs.admins.includes((cloudUser.email||'').toLowerCase()));
 const okEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 const localEmpty=()=>!S.players.length&&!S.matches.length;
 // Récupère la liste des tournois en ligne ; au premier affichage, charge le plus récent si l'appareil est vide.
@@ -368,7 +370,7 @@ function vQueue(st,q){
 }
 function vCourts(st){
   const q=queue(st),nf=freeCourts().length,np=props().length,nl=live().length;
-  if(RO)return roBar()+(roState==='ok'?grid(st,true)+vQueue(st,q):'')+vTakeover();
+  if(RO)return roBar()+vTakeover()+(roState==='ok'?grid(st,true)+vQueue(st,q):'');
   if(!S.players.length)return `<div class="empty"><h2>Aucun joueur pour l'instant</h2><p class="mut">Ajoutez les inscrits dans l'onglet Joueurs, ou testez avec des joueurs fictifs.</p><button class="pri" data-act="demo">Charger 36 joueurs fictifs</button></div>`;
   const bar=`<div class="bar"><label class="sw"><input type="checkbox" id="auto" ${S.auto?'checked':''}> Proposer le match suivant dès qu'un terrain se libère</label><span class="sp"></span><button class="ghost helpb" data-act="help" aria-label="Comment ça marche" title="Comment ça marche">?</button><button class="pri" data-act="qopen" aria-expanded="${quick.open}">+ Joueur</button><button data-act="tv">Mode écran</button><button data-act="qr">${S.cloud&&S.cloud.on?'QR spectateurs':'QR code'}</button><button class="ghost" data-act="rand" ${live().length?'':'disabled'} title="Pour tester l'appli : remplit les scores vides des matchs en cours, sans les valider">Scores aléatoires (test)</button></div>`;
   const ms=[];for(let c=1;c<=S.courts;c++)ms.push(modeOf(c));
@@ -398,7 +400,7 @@ function vTakeover(){
     <p class="mut">Le tournoi éventuellement enregistré sur cet appareil sera remplacé. Les niveaux des joueurs ne sont pas publiés : à ressaisir si besoin. Arrêtez la saisie sur l'autre appareil pour éviter les conflits.</p>
     <button class="pri" data-act="takeover">Reprendre la saisie sur cet appareil</button>`
     :`<p class="mut">Réservé aux organisateurs déclarés.</p><button data-act="cloudlogin">Se connecter avec Google</button>`;
-  return `<details class="takeover card"${takeOpen?' open':''}><summary>Organisateur ? Reprendre la saisie sur cet appareil</summary>${who}<p class="mut" id="cloudmsg"></p></details>`;
+  return `<details class="takeover card"${takeOpen?' open':''}><summary>Organisateur ? Se connecter pour saisir les scores</summary>${who}<p class="mut" id="cloudmsg"></p></details>`;
 }
 function ranking(st){
   return S.players.map(p=>({p,s:st[p.id]})).sort((x,y)=>{
@@ -573,9 +575,9 @@ function vCloud(){
     ?`<p class="cloudst" id="cloudst" role="status">${csHtml()}</p>
       <div class="bar"><button class="pri" data-act="qr">QR code spectateurs</button><button data-act="cloudcopy">Copier le lien</button></div>
       <p class="mut" style="font-size:14px;overflow-wrap:anywhere">${esc(viewUrl())}</p>
-      <div class="bar"><button data-act="cloudoff">Suspendre la publication</button><button class="warn" data-act="clouddel">Supprimer les résultats en ligne</button></div>
+      <div class="bar"><button data-act="cloudoff">Suspendre la publication</button>${isAdmin()?'<button class="warn" data-act="clouddel">Supprimer les résultats en ligne</button>':''}</div>
       <p class="mut" style="font-size:14px">Les prénoms, genres et scores sont visibles par toute personne qui a le lien. Supprimez les résultats en ligne après le tournoi.</p>`
-    :`<p class="mut">${S.cloud&&S.cloud.id?'Publication suspendue : les spectateurs voient les derniers résultats envoyés.':'Le tournoi n\'est pas encore publié.'}</p><button class="pri" data-act="cloudon">${S.cloud&&S.cloud.id?'Reprendre la publication':'Publier ce tournoi en ligne'}</button>${S.cloud&&S.cloud.id?' <button class="warn" data-act="clouddel">Supprimer les résultats en ligne</button>':''}`);
+    :`<p class="mut">${S.cloud&&S.cloud.id?'Publication suspendue : les spectateurs voient les derniers résultats envoyés.':'Le tournoi n\'est pas encore publié.'}</p><button class="pri" data-act="cloudon">${S.cloud&&S.cloud.id?'Reprendre la publication':'Publier ce tournoi en ligne'}</button>${S.cloud&&S.cloud.id&&isAdmin()?' <button class="warn" data-act="clouddel">Supprimer les résultats en ligne</button>':''}`);
   return `<div class="card"><h2>Résultats en ligne</h2>${vConflict()}${cloudNote?`<p class="note ok" role="status">${esc(cloudNote)}</p>`:''}${body}<p class="mut" id="cloudmsg"></p></div>${vOnline()}${vOrgs()}`;
 }
 // Carte « Organisateurs » : liste, et gestion par les administrateurs
@@ -604,11 +606,21 @@ function vOnline(){
   else if(!onlineList.length)body='<p class="mut">Aucun tournoi en ligne pour l\'instant.</p>';
   else body='<div class="olist">'+onlineList.map(t=>{const here=S.cloud&&S.cloud.id===t.id;
     return `<div class="orow${here?' here':''}"><div><b>${esc(t.nom)}</b>${here?' <span class="tagc">sur cet appareil</span>':''}<small>Mis à jour le ${fmtWhen(t.majLe)} · ${t.joueurs} joueurs · ${t.matchs} matchs terminés${t.autre?' · envoyé par un autre appareil':''}</small></div>
-      ${here?'':`<button data-act="cloudload" data-v="${esc(t.id)}">Charger sur cet appareil</button>`}</div>`}).join('')+'</div>'+
+      <div class="bar" style="margin:0">${here?'':`<button data-act="cloudload" data-v="${esc(t.id)}">Charger sur cet appareil</button>`}${isAdmin()?`<button class="ghost warn" data-act="clouddrop" data-v="${esc(t.id)}">Supprimer</button>`:''}</div></div>`}).join('')+'</div>'+
+    (isAdmin()?'<p class="mut note">« Supprimer » efface la version en ligne : son QR code spectateur ne fonctionne plus. Les tournois enregistrés sur les téléphones ne sont pas touchés.</p>':'<p class="mut note">Seuls les administrateurs peuvent supprimer un tournoi en ligne.</p>')+
     (localEmpty()?'':'<p class="mut note">Charger un tournoi remplace celui de cet appareil'+(S.cloud&&S.cloud.on&&!conflict?' (déjà sauvegardé en ligne)':' : publiez-le d\'abord si vous voulez le garder')+'.</p>');
   return `<div class="card"><div class="bar" style="margin:0 0 8px"><h2 style="margin:0">Tournois en ligne</h2><span class="sp"></span><button class="ghost" data-act="cloudlist">Actualiser</button></div>${body}</div>`;
 }
+// Redessine l'écran. Si un champ perd le focus pendant un redessin (ex. nom du tournoi modifié puis bouton touché),
+// son événement « change » peut demander un nouveau redessin : on le fait juste après, jamais en même temps.
+let rendering=false,renderAgain=false;
 function render(){
+  if(rendering){renderAgain=true;return}
+  rendering=true;
+  try{renderNow()}finally{rendering=false}
+  if(renderAgain){renderAgain=false;render()}
+}
+function renderNow(){
   const keep={};document.querySelectorAll('input.sc').forEach(i=>{if(i.value)keep[i.id]=i.value});
   const st=stats(),done=S.matches.filter(m=>m.st==='done').length,lm=live().length,np=props().length,q=queue(st).length;
   $('#title').textContent=S.name;
@@ -765,6 +777,12 @@ document.addEventListener('click',e=>{
       (isA?n.emails:n.admins).push(v);
       saveOrgs(n,isA?`${v} reste organisateur mais n'est plus administrateur.`:`${v} est maintenant administrateur.`);break;}
     case 'orgdel':{const v=b.dataset.v;twoStep(b,'Confirmer ?',()=>saveOrgs({emails:orgs.emails.filter(x=>x!==v),admins:orgs.admins.filter(x=>x!==v)},`${v} n'est plus organisateur.`));break;}
+    case 'clouddrop':{const t=(onlineList||[]).find(x=>x.id===b.dataset.v);if(!t)break;
+      twoStep(b,`Supprimer « ${t.nom} » ?`,()=>{const here=S.cloud&&S.cloud.id===t.id;if(here)clearTimeout(pubTimer);
+        cloudLib().then(m=>m.remove(t.id)).then(()=>{
+          if(here){S.cloud=null;conflict=null;cs={st:'',at:0,err:''};save()}
+          cloudNote=`Tournoi en ligne « ${t.nom} » supprimé${here?' (le tournoi reste sur cet appareil)':''}.`;refreshList(false);render()})
+        .catch(err=>{cloudNote='';render();const el=document.getElementById('cloudmsg');if(el)el.textContent=(err.code||'').includes('permission')?'Suppression refusée : réservée aux administrateurs.':errMsg(err)})});break;}
     case 'cloudlist':onlineList=null;render();refreshList(false);break;
     case 'cloudload':{const t=(onlineList||[]).find(x=>x.id===b.dataset.v);if(!t)break;
       if(localEmpty())loadOnline(t);else twoStep(b,'Confirmer : remplacer ce tournoi ?',()=>loadOnline(t));break;}
@@ -775,7 +793,7 @@ document.addEventListener('click',e=>{
     case 'cloudoff':S.cloud.on=false;clearTimeout(pubTimer);cs={st:'',at:0,err:''};save();render();break;
     case 'cloudcopy':navigator.clipboard?.writeText(viewUrl()).then(()=>{const el=document.getElementById('cloudmsg');if(el)el.textContent='Lien copié.'},()=>{});break;
     case 'clouddel':twoStep(b,'Confirmer la suppression ?',()=>{const id=S.cloud&&S.cloud.id;clearTimeout(pubTimer);
-      cloudLib().then(m=>m.remove(id)).then(()=>{S.cloud=null;conflict=null;cs={st:'',at:0,err:''};cloudNote='Résultats en ligne supprimés. Le tournoi reste sur cet appareil.';save();refreshList(false);render()}).catch(err=>{const el=document.getElementById('cloudmsg');if(el)el.textContent=errMsg(err)})});break;
+      cloudLib().then(m=>m.remove(id)).then(()=>{S.cloud=null;conflict=null;cs={st:'',at:0,err:''};cloudNote='Résultats en ligne supprimés. Le tournoi reste sur cet appareil.';save();refreshList(false);render()}).catch(err=>{const el=document.getElementById('cloudmsg');if(el)el.textContent=(err.code||'').includes('permission')?'Suppression refusée : réservée aux administrateurs.':errMsg(err)})});break;
     case 'takeover':twoStep(b,'Confirmer : remplacer le tournoi de cet appareil ?',()=>{
       if(!roData)return;const o=fixIds(Object.assign(fresh(),JSON.parse(JSON.stringify(roData)),{cloud:{id:VIEW_ID,on:true,ver:roVer}}));
       {const keep=S;S=o;o.cloud.h=pubHash();S=keep}
