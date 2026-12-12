@@ -38,7 +38,8 @@ service cloud.firestore {
         && request.resource.data.donnees.size() < 900000
         && (!('version' in request.resource.data) || request.resource.data.version is int)
         && (!('appareil' in request.resource.data) || request.resource.data.appareil is string);
-      allow delete: if estOrganisateur();
+      // Supprimer un tournoi en ligne : réservé aux administrateurs.
+      allow delete: if estAdmin();
     }
 
     // Liste des organisateurs : lisible par les organisateurs, modifiable par les administrateurs.
