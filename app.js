@@ -3,7 +3,7 @@
 // Organisation :
 //  1. Données : un seul objet S (joueurs, matchs, réglages), enregistré dans le navigateur (localStorage).
 //  2. Calculs : stats(), queue(), ranking() recalculent tout à partir des matchs ; rien d'autre n'est stocké.
-//  3. Tirage : pick() choisit les 4 joueurs du prochain match et forme les deux paires.
+//  3. Tirage : plan() choisit les joueurs de tous les terrains à remplir et forme les paires en limitant les répétitions.
 //  Chaque match passe par trois états : 'prop' (proposé, équipes modifiables), 'live' (équipes validées, en jeu), 'done' (score validé).
 //  4. Affichage : render() redessine l'onglet courant à partir de S (vCourts, vPlayers, vRank, vStats, vMatches, vSettings).
 //  5. Actions : un seul écouteur de clics lit l'attribut data-act du bouton, modifie S puis appelle commit().
@@ -160,7 +160,7 @@ function stats(){
   S.players.forEach(p=>st[p.id]={j:0,v:0,pf:0,pa:0,last:p.t||0,part:{},opp:{},dur:0,nd:0,cur:0,best:0});
   const add=(x,y,k)=>{if(st[x])st[x][k][y]=(st[x][k][y]||0)+1};
   S.matches.forEach(m=>{
-    [[m.a,m.b],[m.b,m.a]].forEach(([t,o])=>{add(t[0],t[1],'part');t.forEach(x=>o.forEach(y=>add(x,y,'opp')))});
+    [[m.a,m.b],[m.b,m.a]].forEach(([t,o])=>{add(t[0],t[1],'part');add(t[1],t[0],'part');t.forEach(x=>o.forEach(y=>add(x,y,'opp')))});
     if(m.st!=='done')return;
     const d=m.start&&m.end>m.start?m.end-m.start:0;
     [[m.a,m.sa,m.sb],[m.b,m.sb,m.sa]].forEach(([t,f,a])=>t.forEach(i=>{const s=st[i];if(!s)return;s.j++;s.pf+=f;s.pa+=a;if(f>a){s.v++;s.cur++;s.best=Math.max(s.best,s.cur)}else s.cur=0;s.last=Math.max(s.last,m.end||0);if(d){s.dur+=d;s.nd++}}));
@@ -187,54 +187,92 @@ const SPLITS=[[[0,1],[2,3]],[[0,2],[1,3]],[[0,3],[1,2]]];
 // Type de match d'un terrain : 'libre' (mélange sans critère) ou 'mixte' (chaque équipe = une femme + un homme).
 const modeOf=c=>(S.cmode&&S.cmode[c])||'libre';
 const isMixed=m=>[m.a,m.b].every(t=>t.map(i=>P(i)?.g).sort().join('')==='FH');
-// Choisit les 4 joueurs du prochain match et forme les deux équipes.
-// On essaie plusieurs groupes parmi les premiers de la file d'attente et on garde le moins « coûteux » :
-// faire passer quelqu'un avant son tour, rejouer avec le même partenaire ou contre les mêmes adversaires,
-// et un écart de niveau entre les équipes coûtent des points.
+// ——— Tirage des équipes ———
+// 1) Qui joue : ceux qui ont le moins joué (file d'attente). Les joueurs à égalité de priorité sont
+//    interchangeables : on garde ceux qui brassent le mieux, au lieu de prendre les suivants dans l'ordre
+//    (sinon les 4 joueurs d'un même match, revenus ensemble dans la file, se retrouvent ensemble).
+// 2) Quelles équipes : tous les terrains à remplir sont répartis ENSEMBLE, en échangeant des joueurs entre
+//    terrains, pour minimiser un coût : partenaire déjà vu, adversaire déjà vu, personne déjà croisée,
+//    écart de niveau entre les deux équipes.
+const W={partner:12,opp:4,meet:3,level:4,rank:1};
 let avoid=null; // pendant un nouveau tirage : paires et groupes de l'ancienne proposition
-function pick(mode){
+const pkey=(x,y)=>x<y?x+'-'+y:y+'-'+x;
+// Coût d'un match [a0,a1,b0,b1] (équipe 1 = a0,a1 ; équipe 2 = b0,b1)
+function matchCost(ids,st,lvOf){
+  const [a0,a1,b0,b1]=ids;
+  let c=W.partner*((st[a0].part[a1]||0)+(st[b0].part[b1]||0));
+  for(const x of [a0,a1])for(const y of [b0,b1])c+=W.opp*(st[x].opp[y]||0);
+  for(let i=0;i<4;i++)for(let j=i+1;j<4;j++){const x=ids[i],y=ids[j];c+=W.meet*((st[x].part[y]||0)+(st[x].opp[y]||0))}
+  c+=W.level*Math.abs(lvOf(a0)+lvOf(a1)-lvOf(b0)-lvOf(b1));
+  if(avoid){
+    if(avoid.pairs.has(pkey(a0,a1)))c+=10;
+    if(avoid.pairs.has(pkey(b0,b1)))c+=10;
+    if(avoid.groups.has([...ids].sort((x,y)=>x-y).join('-')))c+=20;
+  }
+  return c;
+}
+// Prépare les matchs de plusieurs terrains d'un coup. Renvoie [{c,a,b,mode}] et note les terrains mixtes impossibles.
+function plan(courts){
   const st=stats(),q=queue(st);
-  if(q.length<4)return null;
-  const rank=new Map(q.map((p,i)=>[p.id,i])),minJ=st[q[0].id].jq,lv=p=>p.lv||2;
-  const groups=[];
-  if(mode==='mixte'){
-    const F=q.filter(p=>p.g==='F').slice(0,6),H=q.filter(p=>p.g==='H').slice(0,6);
-    if(F.length<2||H.length<2)return null;
-    for(let i=0;i<F.length;i++)for(let j=i+1;j<F.length;j++)for(let k=0;k<H.length;k++)for(let l=k+1;l<H.length;l++)
-      groups.push({g:[F[i],H[k],F[j],H[l]],splits:[[[0,1],[2,3]],[[0,3],[2,1]]]});
-  }else{
-    const pool=q.slice(0,8),n=pool.length;
-    for(let a=0;a<n;a++)for(let b=a+1;b<n;b++)for(let c=b+1;c<n;c++)for(let d=c+1;d<n;d++)groups.push({g:[pool[a],pool[b],pool[c],pool[d]],splits:SPLITS});
-  }
-  let best=null,bc=Infinity;
-  for(const {g,splits} of groups){
-    const base=g.reduce((s,p)=>s+rank.get(p.id)*3+(st[p.id].jq-minJ)*15,0);
-    for(const [x,y] of splits){
-      const A=[g[x[0]],g[x[1]]],B=[g[y[0]],g[y[1]]];
-      let cost=base+Math.random()*(avoid?6:0.5);
-      // Nouveau tirage : on évite de reproposer les mêmes paires et les mêmes groupes de 4
-      if(avoid){
-        const pk=(x,y)=>x<y?x+'-'+y:y+'-'+x;
-        if(avoid.pairs.has(pk(A[0].id,A[1].id)))cost+=10;
-        if(avoid.pairs.has(pk(B[0].id,B[1].id)))cost+=10;
-        if(avoid.groups.has(g.map(p=>p.id).sort((x,y)=>x-y).join('-')))cost+=20;
-      }
-      cost+=(st[A[0].id].part[A[1].id]||0)*12+(st[B[0].id].part[B[1].id]||0)*12;
-      A.forEach(p=>B.forEach(o=>cost+=(st[p.id].opp[o.id]||0)*3));
-      cost+=Math.abs(lv(A[0])+lv(A[1])-lv(B[0])-lv(B[1]))*4;
-      if(cost<bc){bc=cost;best={a:A.map(p=>p.id),b:B.map(p=>p.id)}}
+  if(q.length<4||!courts.length)return [];
+  const rank=new Map(q.map((p,i)=>[p.id,i])),G=new Map(S.players.map(p=>[p.id,p.g||''])),LV=new Map(S.players.map(p=>[p.id,p.lv||2]));
+  const lvOf=i=>LV.get(i)||2,jq=i=>st[i].jq;
+  let mix=courts.filter(c=>modeOf(c)==='mixte'),lib=courts.filter(c=>modeOf(c)!=='mixte');
+  const F=q.filter(p=>p.g==='F'),H=q.filter(p=>p.g==='H');
+  const nMix=Math.min(mix.length,Math.floor(F.length/2),Math.floor(H.length/2));
+  mix.slice(nMix).forEach(c=>{cnotes[c]='Pas assez de femmes et d\'hommes en attente pour un match mixte (genre à renseigner dans Joueurs).'});
+  mix=mix.slice(0,nMix);
+  // Sélection équitable : d'abord les femmes et les hommes des terrains mixtes, puis les suivants de la file
+  const sel=[...F.slice(0,2*nMix).map(p=>p.id),...H.slice(0,2*nMix).map(p=>p.id)];
+  const rest=q.filter(p=>!sel.includes(p.id));
+  const nLib=Math.min(lib.length,Math.floor(rest.length/4));lib=lib.slice(0,nLib);
+  sel.push(...rest.slice(0,4*nLib).map(p=>p.id));
+  const cs=[...mix,...lib];if(!cs.length)return [];
+  // Remplaçants possibles : joueurs non retenus qui n'ont pas plus joué que le dernier retenu
+  const bound=Math.max(...sel.map(jq));
+  let reserve=q.map(p=>p.id).filter(i=>!sel.includes(i)&&jq(i)<=bound);
+  // Placement initial : terrains mixtes F,H,F,H ; terrains libres dans l'ordre
+  const pos=[],isMix=cs.map(c=>modeOf(c)==='mixte');
+  const fs=sel.filter(i=>G.get(i)==='F'),hs=sel.filter(i=>G.get(i)==='H');
+  mix.forEach(()=>pos.push(fs.shift(),hs.shift(),fs.shift(),hs.shift()));
+  const others=sel.filter(i=>!pos.includes(i));for(let i=others.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[others[i],others[j]]=[others[j],others[i]]}
+  pos.push(...others);
+  const okCourt=k=>{if(!isMix[k])return true;const g=i=>G.get(pos[4*k+i]);return g(0)!==g(1)&&g(2)!==g(3)&&g(0)&&g(1)&&g(2)&&g(3)};
+  const cc=k=>matchCost(pos.slice(4*k,4*k+4),st,lvOf)+W.rank*pos.slice(4*k,4*k+4).reduce((s,i)=>s+rank.get(i),0);
+  const costs=cs.map((c,k)=>cc(k));let total=costs.reduce((a,b)=>a+b,0);
+  let best={total,pos:pos.slice()},T=8;
+  const iters=2500+900*cs.length;
+  for(let it=0;it<iters;it++,T*=0.9985){
+    if(reserve.length&&Math.random()<0.25){
+      // échange avec un remplaçant (jamais quelqu'un qui a plus joué que le joueur remplacé)
+      const p=Math.floor(Math.random()*pos.length),r=Math.floor(Math.random()*reserve.length),x=pos[p],y=reserve[r],k=p>>2;
+      if(jq(y)>jq(x))continue;
+      pos[p]=y;if(!okCourt(k)){pos[p]=x;continue}
+      const nc=cc(k),d=nc-costs[k];
+      if(d<=0||Math.random()<Math.exp(-d/Math.max(T,0.05))){costs[k]=nc;total+=d;reserve[r]=x}else pos[p]=x;
+    }else{
+      const p1=Math.floor(Math.random()*pos.length),p2=Math.floor(Math.random()*pos.length);
+      if(p1===p2)continue;
+      const k1=p1>>2,k2=p2>>2;
+      [pos[p1],pos[p2]]=[pos[p2],pos[p1]];
+      if(!okCourt(k1)||!okCourt(k2)){[pos[p1],pos[p2]]=[pos[p2],pos[p1]];continue}
+      const n1=cc(k1),n2=k2===k1?n1:cc(k2),d=(n1-costs[k1])+(k2===k1?0:n2-costs[k2]);
+      if(d<=0||Math.random()<Math.exp(-d/Math.max(T,0.05))){costs[k1]=n1;if(k2!==k1)costs[k2]=n2;total+=d}else [pos[p1],pos[p2]]=[pos[p2],pos[p1]];
     }
+    if(total<best.total-1e-9)best={total,pos:pos.slice()};
   }
-  return best;
+  return cs.map((c,k)=>({c,a:best.pos.slice(4*k,4*k+2),b:best.pos.slice(4*k+2,4*k+4),mode:modeOf(c)}));
 }
 function freeCourts(){const used=new Set(active().map(m=>m.c));const f=[];for(let c=1;c<=S.courts;c++)if(!used.has(c))f.push(c);return f}
-// Propose un match sur le terrain c : les équipes restent modifiables jusqu'à leur validation.
+// Propose des matchs (équipes modifiables jusqu'à leur validation) sur les terrains donnés ; renvoie le nombre proposé.
 let cnotes={}; // messages par terrain libre (ex. pas assez de joueuses pour un match mixte)
-function launch(c){
-  const mode=modeOf(c),r=pick(mode);
-  if(!r){if(mode==='mixte'&&queue(stats()).length>=4)cnotes[c]='Pas assez de femmes et d\'hommes en attente pour un match mixte (genre à renseigner dans Joueurs).';return false}
-  delete cnotes[c];S.matches.push({id:S.seq++,c,a:r.a,b:r.b,st:'prop',mode});return true;
+function fillCourts(courts){
+  courts.forEach(c=>delete cnotes[c]);
+  const r=plan(courts);
+  r.forEach(m=>S.matches.push({id:S.seq++,c:m.c,a:m.a,b:m.b,st:'prop',mode:m.mode}));
+  return r.length;
 }
+function launch(c){return fillCourts([c])>0}
 // Change le type d'un terrain ; un match encore proposé sur ce terrain est retiré puis reproposé.
 function setMode(c,mode){
   S.cmode=Object.assign({},S.cmode,{[c]:mode});delete cnotes[c];
@@ -287,7 +325,7 @@ function checkScore(sa,sb,force){
 // Un score refusé par les règles peut être forcé ; pas un score manquant, négatif ou à égalité.
 const forcible=err=>!!err&&!/^(Saisissez|Les scores|Il faut)/.test(err);
 function finish(m,sa,sb){Object.assign(m,{sa,sb,st:'done',end:Date.now()});delete notes[m.id]}
-function fill(){let n=0;for(const c of freeCourts()){if(launch(c))n++}return n}
+function fill(){return fillCourts(freeCourts())}
 function commit(){save();render()}
 
 const fmt=ms=>{const s=Math.max(0,Math.floor(ms/1000));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
@@ -299,15 +337,28 @@ const team=(ids,st)=>ids.map(i=>nm(i)).join('<br>');
 // Tri alphabétique des noms (accents et majuscules ignorés)
 const byName=(x,y)=>x.localeCompare(y,'fr',{sensitivity:'base'});
 const anyMixte=()=>{for(let c=1;c<=S.courts;c++)if(modeOf(c)==='mixte')return true;return false};
-function picker(m,slot,q,st){
+// Rencontres passées (matchs validés ou terminés) entre deux joueurs : {p: fois partenaires, o: fois adversaires}
+function history(){
+  const h=new Map(),bump=(x,y,k)=>{const key=pkey(x,y);const v=h.get(key)||{p:0,o:0};v[k]++;h.set(key,v)};
+  S.matches.forEach(m=>{if(m.st==='prop')return;bump(m.a[0],m.a[1],'p');bump(m.b[0],m.b[1],'p');m.a.forEach(x=>m.b.forEach(y=>bump(x,y,'o')))});
+  return h;
+}
+function picker(m,slot,q,st,hist){
   const cur=slot<2?m.a[slot]:m.b[slot-2],mates=[...m.a,...m.b].filter(i=>i!==cur);
   const others=props().filter(o=>o.id!==m.id);
   const opt=(id,label)=>`<option value="${id}">${label}</option>`;
+  // Indication pour choisir un remplaçant : déjà partenaire du coéquipier ? combien de rencontres avec les 3 autres ?
+  const mate=slot<2?m.a[1-slot]:m.b[3-slot];
+  const hint=id=>{
+    if(!hist)return '';
+    const g=y=>hist.get(pkey(id,y))||{p:0,o:0},pp=g(mate).p,n=mates.reduce((s,y)=>s+g(y).p+g(y).o,0);
+    return (pp?` · déjà partenaires ${pp}×`:'')+(n?` · ${n} rencontre${n>1?'s':''}`:'');
+  };
   return `<select class="psel" data-mid="${m.id}" data-slot="${slot}" aria-label="Joueur ${slot%2+1} de l'équipe ${slot<2?1:2}, terrain ${m.c}">
     <option value="${cur}" selected>${nm(cur)}</option>
     <optgroup label="Échanger sur ce terrain">${mates.map(i=>({i,n:P(i)?.name||''})).sort((x,y)=>byName(x.n,y.n)).map(x=>opt(x.i,esc(x.n))).join('')}</optgroup>
-    ${q.length?`<optgroup label="En attente (matchs joués)">${[...q].sort((x,y)=>byName(x.name,y.name)).map(p=>opt(p.id,`${esc(p.name)} (${st[p.id].j})${p.g?'':' · genre ?'}`)).join('')}</optgroup>`:''}
-    ${others.length?`<optgroup label="Autres terrains à valider">${others.flatMap(o=>[...o.a,...o.b].map(i=>({i,c:o.c,n:P(i)?.name||''}))).sort((x,y)=>byName(x.n,y.n)).map(x=>opt(x.i,`${esc(x.n)} · T${x.c}`)).join('')}</optgroup>`:''}
+    ${q.length?`<optgroup label="En attente (matchs joués)">${[...q].sort((x,y)=>byName(x.name,y.name)).map(p=>opt(p.id,`${esc(p.name)} (${st[p.id].j})${p.g?'':' · genre ?'}${hint(p.id)}`)).join('')}</optgroup>`:''}
+    ${others.length?`<optgroup label="Autres terrains à valider">${others.flatMap(o=>[...o.a,...o.b].map(i=>({i,c:o.c,n:P(i)?.name||''}))).sort((x,y)=>byName(x.n,y.n)).map(x=>opt(x.i,`${esc(x.n)} · T${x.c}${hint(x.i)}`)).join('')}</optgroup>`:''}
   </select>`;
 }
 
@@ -318,14 +369,14 @@ function prevLine(c,tv){
   return pm?`<p class="prev">Match précédent (n°${mNo(pm)}) : ${pm.sa}–${pm.sb} <button class="linkb" data-act="gomatch" data-id="${pm.id}" data-edit="1">corriger</button></p>`:'';
 }
 function grid(st,tv){
-  const am=active(),q=queue(st),max=Math.max(S.courts,...am.map(m=>m.c),0);
+  const am=active(),q=queue(st),max=Math.max(S.courts,...am.map(m=>m.c),0),hist=tv?null:history();
   let h='';
   for(let c=1;c<=max;c++){
     const m=am.find(x=>x.c===c),note=m&&notes[m.id]?esc(notes[m.id]):'',md=modeOf(c);
     const mbtn=tv?`<span class="mode">${md==='mixte'?'Mixte':'Libre'}</span>`:`<button class="mode${md==='mixte'?' mx':''}" data-act="cmode" data-c="${c}" title="Changer le type de match de ce terrain">${md==='mixte'?'Mixte':'Libre'}</button>`;
     if(!m){h+=`<div class="court free"><div class="ch"><b>Terrain ${c}</b>${c<=S.courts?mbtn:''}</div><span>Libre</span>${c<=S.courts&&!tv?`<button class="pri" data-act="launch" data-c="${c}" ${q.length<4?'disabled':''}>Proposer un match</button>`:''}${cnotes[c]&&!tv?`<p class="msg">${esc(cnotes[c])}</p>`:''}${prevLine(c,tv)}</div>`;continue}
     if(m.st==='prop'){
-      const side=k=>tv?team(k<2?m.a:m.b):picker(m,k,q,st)+picker(m,k+1,q,st);
+      const side=k=>tv?team(k<2?m.a:m.b):picker(m,k,q,st,hist)+picker(m,k+1,q,st,hist);
       const warn=md==='mixte'&&!isMixed(m)?'Attention : les équipes ne sont plus mixtes.':'';
       h+=`<div class="court prop" id="court-${c}"><div class="ch"><b>Terrain ${c}</b><span class="hr">${mbtn}<span class="tag">À valider</span></span></div>
         <div class="half solo"><div class="names">${side(0)}</div></div>
@@ -844,7 +895,7 @@ if(RO){
   },e=>{roState='error';roErr=errMsg(e);render()})).catch(e=>{roState='error';roErr=errMsg(e);render()});
 }else if(S.cloud&&S.cloud.on){cloudLib().catch(e=>setCS('error',e))}
 // Accès pour les tests automatiques
-window.__T={get S(){return S},set S(v){S=v},pick,fill,stats,queue,launch,setSlot,isMixed};
+window.__T={get S(){return S},set S(v){S=v},plan,fill,fillCourts,stats,queue,launch,setSlot,isMixed,W};
 // Le logo prend toute la hauteur de la bande bleue, quelle que soit la largeur de l'écran.
 {const hb=$('.hbody'),lg=$('.logo');if(hb&&lg&&window.ResizeObserver){const fit=new ResizeObserver(()=>{const h=Math.round(hb.offsetHeight)-8;if(h>40){lg.style.width=lg.style.height=h+'px'}});fit.observe(hb)}}
 render();
